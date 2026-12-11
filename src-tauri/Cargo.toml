@@ -1,6 +1,6 @@
 [package]
 name = "caption-workbench"
-version = "0.1.0"
+version = "0.2.0"
 description = "Convert, retime, clean, merge, and sync subtitle files offline."
 authors = ["Ammar Hamido"]
 edition = "2021"

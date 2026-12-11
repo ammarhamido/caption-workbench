@@ -52,18 +52,90 @@ struct SaveFileItem {
     bytes: Vec<u8>,
 }
 
+fn command_hidden(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn sanitize_fs_component(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    cleaned.trim().trim_end_matches(['.', ' ']).to_string()
+}
+
 fn find_binary(name: &str) -> Option<PathBuf> {
-    let candidates = [
-        format!("/opt/homebrew/bin/{name}"),
-        format!("/usr/local/bin/{name}"),
-        format!("/usr/bin/{name}"),
-    ];
-    for candidate in candidates {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
+    #[cfg(target_os = "windows")]
+    {
+        let exe_name = format!("{name}.exe");
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(dir) = exe_path.parent() {
+                candidates.push(dir.join(&exe_name));
+                candidates.push(dir.join("ffmpeg").join(&exe_name));
+            }
+        }
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            candidates.push(
+                PathBuf::from(local_app_data)
+                    .join("Microsoft")
+                    .join("WinGet")
+                    .join("Links")
+                    .join(&exe_name),
+            );
+        }
+        if let Ok(user_profile) = std::env::var("USERPROFILE") {
+            candidates.push(
+                PathBuf::from(user_profile)
+                    .join("scoop")
+                    .join("shims")
+                    .join(&exe_name),
+            );
+        }
+        candidates.push(
+            PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(&exe_name),
+        );
+        candidates.push(PathBuf::from(r"C:\ffmpeg\bin").join(&exe_name));
+        candidates.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin").join(&exe_name));
+
+        for path in candidates {
+            if path.is_file() {
+                return Some(path);
+            }
         }
     }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let candidates = [
+            format!("/opt/homebrew/bin/{name}"),
+            format!("/usr/local/bin/{name}"),
+            format!("/usr/bin/{name}"),
+        ];
+        for candidate in candidates {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+
     if let Ok(path_env) = std::env::var("PATH") {
         let exe_name = if cfg!(windows) {
             format!("{name}.exe")
@@ -110,7 +182,7 @@ struct ProbeResult {
 }
 
 fn probe_video(ffprobe: &Path, path: &Path) -> ProbeResult {
-    let output = Command::new(ffprobe)
+    let output = command_hidden(ffprobe)
         .args([
             "-v",
             "quiet",
@@ -256,12 +328,16 @@ async fn prepare_video_preview(
         }
 
         let ffmpeg = find_binary("ffmpeg").ok_or_else(|| {
-            "ffmpeg is required to preview MKV or AC3/DTS audio without re-encoding. Install it via: brew install ffmpeg"
-                .to_string()
+            if cfg!(target_os = "windows") {
+                "ffmpeg is required to preview MKV or AC3/DTS audio without re-encoding. Install it via: winget install Gyan.FFmpeg"
+            } else {
+                "ffmpeg is required to preview MKV or AC3/DTS audio without re-encoding. Install it via: brew install ffmpeg"
+            }
+            .to_string()
         })?;
 
         let tmp = cache_dir.join(format!("{key}.tmp.mp4"));
-        let mut cmd = Command::new(&ffmpeg);
+        let mut cmd = command_hidden(&ffmpeg);
         cmd.args(["-y", "-v", "error", "-i"])
             .arg(&src)
             .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
@@ -352,17 +428,34 @@ fn open_folder_in_file_manager(path: String) -> Result<(), String> {
     if !target.exists() {
         return Err(format!("Folder does not exist: {path}"));
     }
-    #[cfg(target_os = "macos")]
-    let status = Command::new("open").arg(&target).status();
-    #[cfg(target_os = "windows")]
-    let status = Command::new("explorer").arg(&target).status();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let status = Command::new("xdg-open").arg(&target).status();
 
-    match status {
-        Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(format!("Could not open folder (exit code {s}).")),
-        Err(e) => Err(format!("Failed to launch file manager: {e}")),
+    #[cfg(target_os = "windows")]
+    {
+        // explorer.exe routinely exits with code 1 even on success, so spawning avoids false errors.
+        let mut cmd = Command::new("explorer");
+        if target.is_file() {
+            cmd.arg("/select,").arg(&target);
+        } else {
+            cmd.arg(&target);
+        }
+        return cmd
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to launch Explorer: {e}"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        #[cfg(target_os = "macos")]
+        let status = Command::new("open").arg(&target).status();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let status = Command::new("xdg-open").arg(&target).status();
+
+        match status {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(format!("Could not open folder (exit code {s}).")),
+            Err(e) => Err(format!("Failed to launch file manager: {e}")),
+        }
     }
 }
 
@@ -374,21 +467,22 @@ fn save_files_to_dir(
 ) -> Result<String, String> {
     let mut target = PathBuf::from(&base_dir);
     if let Some(sub) = folder_name {
-        let clean_sub: String = sub
-            .chars()
-            .map(|c| if c == '/' || c == '\\' || c == ':' { '_' } else { c })
-            .collect();
-        if !clean_sub.trim().is_empty() {
-            target = target.join(clean_sub.trim());
+        let clean_sub = sanitize_fs_component(&sub);
+        if !clean_sub.is_empty() {
+            target = target.join(clean_sub);
         }
     }
     fs::create_dir_all(&target).map_err(|e| format!("Cannot create folder: {e}"))?;
     for file in files {
-        let safe_name = Path::new(&file.name)
+        let raw_name = Path::new(&file.name)
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| format!("Invalid filename: {}", file.name))?;
-        let dest = target.join(safe_name);
+        let safe_name = sanitize_fs_component(raw_name);
+        if safe_name.is_empty() {
+            return Err(format!("Invalid filename: {}", file.name));
+        }
+        let dest = target.join(&safe_name);
         fs::write(&dest, &file.bytes).map_err(|e| format!("Cannot write {safe_name}: {e}"))?;
     }
     Ok(target.to_string_lossy().into_owned())
@@ -446,4 +540,17 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Caption Workbench");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_fs_component;
+
+    #[test]
+    fn sanitizes_windows_illegal_characters_and_trailing_dots() {
+        assert_eq!(
+            sanitize_fs_component("srt-Movie: Part 1? \"Cut\"... "),
+            "srt-Movie_ Part 1_ _Cut_"
+        );
+    }
 }

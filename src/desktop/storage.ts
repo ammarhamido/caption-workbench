@@ -295,6 +295,15 @@ export async function saveFilesToFolder(
   });
 }
 
+export function isWindowsClient(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /win/i.test(navigator.platform || navigator.userAgent);
+}
+
+export function fileManagerLabel(): string {
+  return isWindowsClient() ? "Explorer" : "Finder";
+}
+
 export async function openFolderInFileManager(path: string): Promise<void> {
   await invoke("open_folder_in_file_manager", { path });
 }

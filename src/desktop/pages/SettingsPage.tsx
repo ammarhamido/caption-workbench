@@ -14,6 +14,8 @@ import { OptionsCard } from "../components/DesktopToolForm";
 import { SUPPORTED_LANGUAGES, type SubtitleLanguageCode } from "../languages";
 import {
   getSettings,
+  fileManagerLabel,
+  isWindowsClient,
   openFolderInFileManager,
   saveSettings,
   type DesktopSettings,
@@ -136,12 +138,12 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
     }
   }
 
-  async function openInFinder() {
+  async function openInFileManager() {
     if (!settings.autoSaveDir) return;
     try {
       await openFolderInFileManager(settings.autoSaveDir);
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not open folder in Finder.");
+      toast.error(cause instanceof Error ? cause.message : `Could not open folder in ${fileManagerLabel()}.`);
     }
   }
 
@@ -190,8 +192,8 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
           </Button>
           {settings.autoSaveDir ? (
             <>
-              <Button type="button" variant="outline" onClick={() => void openInFinder()}>
-                Open in Finder
+              <Button type="button" variant="outline" onClick={() => void openInFileManager()}>
+                Open in {fileManagerLabel()}
               </Button>
               <Button type="button" variant="ghost" onClick={() => void clearFolder()}>
                 Clear
@@ -382,14 +384,20 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
             ffmpeg.available ? (
               <Badge variant="secondary">Ready ({ffmpeg.ffmpegPath})</Badge>
             ) : (
-              <Badge variant="destructive">Not found (install via brew install ffmpeg for MKV)</Badge>
+              <Badge variant="destructive">
+                {isWindowsClient()
+                  ? "Not found (install via winget install Gyan.FFmpeg for MKV)"
+                  : "Not found (install via brew install ffmpeg for MKV)"}
+              </Badge>
             )
           ) : (
             <span className="text-muted-foreground">Checking…</span>
           )}
         </div>
         <p className="text-sm text-muted-foreground">
-          MP4/MOV videos stream directly from disk with Apple Silicon hardware decoding. MKV files copy the 4K video stream bit-for-bit without re-encoding and cache a lightweight playable stream.
+          {isWindowsClient()
+            ? "MP4/MOV videos stream directly from disk with hardware decoding. MKV files copy the 4K video stream bit-for-bit without re-encoding and cache a lightweight playable stream."
+            : "MP4/MOV videos stream directly from disk with Apple Silicon hardware decoding. MKV files copy the 4K video stream bit-for-bit without re-encoding and cache a lightweight playable stream."}
         </p>
         {cache ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-sm">

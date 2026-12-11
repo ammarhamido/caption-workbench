@@ -16,6 +16,7 @@ import {
   deleteDesktopJob,
   getDesktopJob,
   listDesktopJobs,
+  fileManagerLabel,
   openFolderInFileManager,
   previewDesktopJob,
   readJobFileBytes,
@@ -196,12 +197,14 @@ export function JobDetailPage({
               variant="outline"
               onClick={() =>
                 void openFolderInFileManager(job.autoSavedPath!).catch((cause) =>
-                  toast.error(cause instanceof Error ? cause.message : "Could not open folder in Finder."),
+                  toast.error(
+                    cause instanceof Error ? cause.message : `Could not open folder in ${fileManagerLabel()}.`,
+                  ),
                 )
               }
             >
               <FolderOpen className="size-4" aria-hidden />
-              Open in Finder
+              Open in {fileManagerLabel()}
             </Button>
           </CardContent>
         </Card>
