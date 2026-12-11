@@ -5,7 +5,7 @@ import { unzipSync } from "fflate";
 import { Check, CloudDownload, Film, FolderArchive, RefreshCw, Search, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Field } from "@/client/components/Fields";
+import { ChoiceSelect, Field } from "@/client/components/Fields";
 import { PageHeader } from "@/client/components/PageHeader";
 import { Alert, AlertDescription } from "@/client/components/ui/alert";
 import { Badge } from "@/client/components/ui/badge";
@@ -16,8 +16,9 @@ import { readText } from "@/server/subtitles/encoding";
 import { baseName, mergePreset } from "@/server/subtitles/tools";
 import { DesktopBackLink, DesktopPage as Page, type DesktopRoute } from "../components/DesktopShell";
 import { OptionsCard } from "../components/DesktopToolForm";
+import { SUPPORTED_LANGUAGES, languageLabel, type SubtitleLanguageCode } from "../languages";
 import { runDesktopTool } from "../runner";
-import { getSettings } from "../storage";
+import { getSettings, saveSettings } from "../storage";
 
 export interface SyncHandoff {
   videoPath: string | null;
@@ -107,7 +108,10 @@ function extractBestSubtitle(
 ): { name: string; bytes: Uint8Array } {
   const rawBytes = new Uint8Array(payload.bytes);
   if (!payload.isZip) {
-    return { name: payload.name.endsWith(".zip") ? `${baseName(payload.name)}.srt` : payload.name, bytes: rawBytes };
+    return {
+      name: payload.name.endsWith(".zip") ? `${baseName(payload.name)}.srt` : payload.name,
+      bytes: rawBytes,
+    };
   }
 
   const entries = unzipSync(rawBytes, {
@@ -158,11 +162,25 @@ export function FetchPage({
   onNavigate: (to: DesktopRoute) => void;
   onOpenInSync: (handoff: SyncHandoff) => void;
 }) {
-  const settings = getSettings();
+  const initialSettings = getSettings();
   const anyProviderConfigured = Boolean(
-    settings.providers.opensubtitlesApiKey.trim() ||
-      settings.providers.subdlApiKey.trim() ||
-      settings.providers.subsourceApiKey.trim(),
+    initialSettings.providers.opensubtitlesApiKey.trim() ||
+      initialSettings.providers.subdlApiKey.trim() ||
+      initialSettings.providers.subsourceApiKey.trim(),
+  );
+
+  const [activeLanguages, setActiveLanguages] = useState<SubtitleLanguageCode[]>(
+    () => initialSettings.fetchLanguages,
+  );
+  const [baseLang, setBaseLang] = useState<SubtitleLanguageCode>(() =>
+    initialSettings.fetchLanguages.includes(initialSettings.defaultBaseLanguage)
+      ? initialSettings.defaultBaseLanguage
+      : initialSettings.fetchLanguages[0] ?? "en",
+  );
+  const [mergeLang, setMergeLang] = useState<SubtitleLanguageCode>(() =>
+    initialSettings.fetchLanguages.includes(initialSettings.defaultMergeLanguage)
+      ? initialSettings.defaultMergeLanguage
+      : initialSettings.fetchLanguages[1] ?? initialSettings.fetchLanguages[0] ?? "ar",
   );
 
   const [videoPath, setVideoPath] = useState<string | null>(null);
@@ -176,27 +194,60 @@ export function FetchPage({
   const [response, setResponse] = useState<SubtitleSearchResponse | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
 
-  const [selectedEnId, setSelectedEnId] = useState<string | null>(null);
-  const [selectedArId, setSelectedArId] = useState<string | null>(null);
+  const [selectedByLang, setSelectedByLang] = useState<Record<string, string | null>>({});
   const [runningAction, setRunningAction] = useState<"preset" | "sync" | "single" | null>(null);
 
-  const enCandidates = useMemo(
-    () => (response?.candidates ?? []).filter((c) => c.language === "en"),
-    [response],
-  );
-  const arCandidates = useMemo(
-    () => (response?.candidates ?? []).filter((c) => c.language === "ar"),
-    [response],
-  );
+  const candidatesByLang = useMemo(() => {
+    const map: Record<string, SubtitleCandidate[]> = {};
+    for (const code of activeLanguages) {
+      map[code] = [];
+    }
+    for (const cand of response?.candidates ?? []) {
+      const list = map[cand.language];
+      if (list) list.push(cand);
+      else map[cand.language] = [cand];
+    }
+    return map;
+  }, [response, activeLanguages]);
 
-  const selectedEn = useMemo(
-    () => enCandidates.find((c) => c.id === selectedEnId) ?? null,
-    [enCandidates, selectedEnId],
-  );
-  const selectedAr = useMemo(
-    () => arCandidates.find((c) => c.id === selectedArId) ?? null,
-    [arCandidates, selectedArId],
-  );
+  const baseCandidate = useMemo(() => {
+    const id = selectedByLang[baseLang];
+    return id ? (candidatesByLang[baseLang] ?? []).find((c) => c.id === id) ?? null : null;
+  }, [candidatesByLang, selectedByLang, baseLang]);
+
+  const mergeCandidate = useMemo(() => {
+    const id = selectedByLang[mergeLang];
+    return id ? (candidatesByLang[mergeLang] ?? []).find((c) => c.id === id) ?? null : null;
+  }, [candidatesByLang, selectedByLang, mergeLang]);
+
+  const extraCandidates = useMemo(() => {
+    const list: { lang: string; candidate: SubtitleCandidate }[] = [];
+    for (const code of activeLanguages) {
+      if (code === baseLang || code === mergeLang) continue;
+      const id = selectedByLang[code];
+      if (!id) continue;
+      const found = (candidatesByLang[code] ?? []).find((c) => c.id === id);
+      if (found) list.push({ lang: code, candidate: found });
+    }
+    return list;
+  }, [activeLanguages, baseLang, mergeLang, selectedByLang, candidatesByLang]);
+
+  async function toggleLanguage(code: SubtitleLanguageCode) {
+    const exists = activeLanguages.includes(code);
+    if (exists && activeLanguages.length === 1) {
+      toast.error("Keep at least one language active.");
+      return;
+    }
+    const next = exists
+      ? activeLanguages.filter((c) => c !== code)
+      : [...activeLanguages, code];
+    setActiveLanguages(next);
+    if (!next.includes(baseLang)) setBaseLang(next[0]!);
+    if (!next.includes(mergeLang)) setMergeLang(next[1] ?? next[0]!);
+
+    const current = getSettings();
+    await saveSettings({ ...current, fetchLanguages: next });
+  }
 
   async function pickVideoAndSearch() {
     const selected = await open({
@@ -251,16 +302,18 @@ export function FetchPage({
           imdbId: imdbId.trim() || null,
           season: activeSeason.trim() ? Number(activeSeason.trim()) : null,
           episode: activeEp.trim() ? Number(activeEp.trim()) : null,
-          languages: ["en", "ar"],
+          languages: activeLanguages,
           credentials: getSettings().providers,
           bypassCache,
         },
       });
       setResponse(res);
-      const firstEn = res.candidates.find((c) => c.language === "en");
-      const firstAr = res.candidates.find((c) => c.language === "ar");
-      setSelectedEnId(firstEn?.id ?? null);
-      setSelectedArId(firstAr?.id ?? null);
+      const nextSelected: Record<string, string | null> = {};
+      for (const code of activeLanguages) {
+        const first = res.candidates.find((c) => c.language === code);
+        nextSelected[code] = first?.id ?? null;
+      }
+      setSelectedByLang(nextSelected);
     } catch (cause) {
       setSearchError(cause instanceof Error ? cause.message : "Subtitle search failed.");
     } finally {
@@ -283,27 +336,51 @@ export function FetchPage({
   }
 
   async function downloadAndRunPreset() {
-    if (!selectedEn || !selectedAr) return;
+    if (!baseCandidate || !mergeCandidate) return;
     setRunningAction("preset");
     try {
-      const [enSub, arSub] = await Promise.all([
-        downloadCandidate(selectedEn),
-        downloadCandidate(selectedAr),
-      ]);
+      const toDownload = [
+        { role: "base" as const, lang: baseLang, cand: baseCandidate },
+        { role: "merge" as const, lang: mergeLang, cand: mergeCandidate },
+        ...extraCandidates.map((item) => ({
+          role: "extra" as const,
+          lang: item.lang,
+          cand: item.candidate,
+        })),
+      ];
+
+      const downloaded = await Promise.all(
+        toDownload.map(async (entry) => ({
+          ...entry,
+          sub: await downloadCandidate(entry.cand),
+        })),
+      );
 
       const videoStem = videoPath ? baseName(fileNameFromPath(videoPath)) : null;
-      const baseFileName = videoStem ? `${videoStem}.${extOf(enSub.name) || "srt"}` : enSub.name;
-      const mergeFileName = videoStem ? `${videoStem}.ar.${extOf(arSub.name) || "srt"}` : arSub.name;
+      const toFile = (entry: (typeof downloaded)[number], idx: number) => {
+        const ext = extOf(entry.sub.name) || "srt";
+        const fileName = videoStem
+          ? idx === 0
+            ? `${videoStem}.${ext}`
+            : `${videoStem}.${entry.lang}.${ext}`
+          : entry.sub.name;
+        return new File([new Uint8Array(entry.sub.bytes)], fileName, { type: "text/plain" });
+      };
 
-      const baseFile = new File([new Uint8Array(enSub.bytes)], baseFileName, { type: "text/plain" });
-      const mergeFile = new File([new Uint8Array(arSub.bytes)], mergeFileName, { type: "text/plain" });
+      const baseFile = toFile(downloaded[0]!, 0);
+      const mergeFile = toFile(downloaded[1]!, 1);
+      const extraFiles = downloaded.slice(2).map((item, i) => toFile(item, i + 2));
 
       const jobId = await runDesktopTool(
         "preset",
-        { base: [baseFile], merge: [mergeFile] },
+        { base: [baseFile], merge: [mergeFile], extras: extraFiles },
         { thresholdMs: 1000, joinLines: false },
       );
-      toast.success("Downloaded, converted to UTF-8, and merged with Yellow preset.");
+      toast.success(
+        extraFiles.length > 0
+          ? `Downloaded ${downloaded.length} languages, converted to UTF-8, and merged into srt- folder.`
+          : "Downloaded, converted to UTF-8, and merged with Yellow preset.",
+      );
       onNavigate(`/jobs/${jobId}`);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Download & Preset failed.");
@@ -313,20 +390,21 @@ export function FetchPage({
   }
 
   async function downloadAndOpenInSync() {
-    if (!selectedEn && !selectedAr) return;
+    const anySingle = baseCandidate ?? mergeCandidate ?? extraCandidates[0]?.candidate ?? null;
+    if (!anySingle) return;
     setRunningAction("sync");
     try {
       const videoStem = videoPath ? baseName(fileNameFromPath(videoPath)) : "subtitles";
-      if (selectedEn && selectedAr) {
-        const [enSub, arSub] = await Promise.all([
-          downloadCandidate(selectedEn),
-          downloadCandidate(selectedAr),
+      if (baseCandidate && mergeCandidate) {
+        const [baseSub, mergeSub] = await Promise.all([
+          downloadCandidate(baseCandidate),
+          downloadCandidate(mergeCandidate),
         ]);
-        const enText = readText(enSub.bytes).text;
-        const arText = readText(arSub.bytes).text;
+        const baseText = readText(baseSub.bytes).text;
+        const mergeText = readText(mergeSub.bytes).text;
         const merged = mergePreset(
-          { name: `${videoStem}.${extOf(enSub.name) || "srt"}`, text: enText },
-          { name: `${videoStem}.ar.${extOf(arSub.name) || "srt"}`, text: arText },
+          { name: `${videoStem}.${extOf(baseSub.name) || "srt"}`, text: baseText },
+          { name: `${videoStem}.${mergeLang}.${extOf(mergeSub.name) || "srt"}`, text: mergeText },
         );
         onOpenInSync({
           videoPath,
@@ -334,8 +412,7 @@ export function FetchPage({
           subtitleBytes: new TextEncoder().encode(merged.merged.text),
         });
       } else {
-        const single = selectedAr ?? selectedEn!;
-        const sub = await downloadCandidate(single);
+        const sub = await downloadCandidate(anySingle);
         onOpenInSync({
           videoPath,
           subtitleName: sub.name,
@@ -364,12 +441,18 @@ export function FetchPage({
     }
   }
 
+  const settings = getSettings();
+  const activeLanguageItems = activeLanguages.map((code) => ({
+    value: code,
+    label: languageLabel(code),
+  }));
+
   return (
     <Page>
       <PageHeader
         backLink={<DesktopBackLink to="/" label="Tools" onNavigate={onNavigate} />}
         title="Fetch Subtitles"
-        description="Search OpenSubtitles (MovieHash), SubDL, and SubSource in parallel, then run your Yellow merge preset or preview in 4K Sync."
+        description="Search OpenSubtitles (MovieHash), SubDL, and SubSource across your chosen languages, then run your Yellow merge preset or preview in 4K Sync."
       />
 
       {!anyProviderConfigured ? (
@@ -383,7 +466,7 @@ export function FetchPage({
         </Alert>
       ) : null}
 
-      <OptionsCard title="1. Video match or search query">
+      <OptionsCard title="1. Video match, languages & search">
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" onClick={() => void pickVideoAndSearch()}>
             <Film className="size-4" aria-hidden />
@@ -403,6 +486,27 @@ export function FetchPage({
         {videoPath ? (
           <p className="truncate font-mono text-xs text-muted-foreground">{fileNameFromPath(videoPath)}</p>
         ) : null}
+
+        <div className="space-y-1.5">
+          <span className="text-sm font-medium">Languages to fetch automatically</span>
+          <div className="flex flex-wrap gap-1.5">
+            {SUPPORTED_LANGUAGES.map((lang) => {
+              const active = activeLanguages.includes(lang.code);
+              return (
+                <Button
+                  key={lang.code}
+                  type="button"
+                  size="sm"
+                  variant={active ? "secondary" : "outline"}
+                  onClick={() => void toggleLanguage(lang.code)}
+                >
+                  {active ? <Check className="size-3.5" aria-hidden /> : null}
+                  {lang.label} ({lang.nativeLabel})
+                </Button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="grid gap-3 pt-1 sm:grid-cols-[1fr_10rem_5.5rem_5.5rem]">
           <Field label="Title" htmlFor="fetch-query">
@@ -486,62 +590,93 @@ export function FetchPage({
           </div>
 
           <Card>
-            <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
-              <div className="text-sm">
-                <p className="font-medium">
-                  {selectedEn && selectedAr
-                    ? "Ready: English (Base) + Arabic (Merge)"
-                    : selectedEn || selectedAr
-                      ? "1 subtitle selected (select both English & Arabic to run the Merge Preset)"
-                      : "Select subtitles below"}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {settings.autoSaveDir
-                    ? `Preset saves directly to ${settings.autoSaveDir}/srt-<name>/`
-                    : "Tip: Set an auto-save folder in Settings for 1-click folder saving."}
-                </p>
+            <CardContent className="space-y-4 pt-6">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <ChoiceSelect
+                  label="Base language (unchanged)"
+                  value={baseLang}
+                  onChange={setBaseLang}
+                  items={activeLanguageItems}
+                  testId="fetch-base-lang"
+                />
+                <ChoiceSelect
+                  label="Merged language (Yellow, bottom)"
+                  value={mergeLang}
+                  onChange={setMergeLang}
+                  items={activeLanguageItems}
+                  testId="fetch-merge-lang"
+                />
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  disabled={!selectedEn || !selectedAr}
-                  pending={runningAction === "preset"}
-                  onClick={() => void downloadAndRunPreset()}
-                >
-                  <FolderArchive className="size-4" aria-hidden />
-                  Download & Run Preset
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!selectedEn && !selectedAr}
-                  pending={runningAction === "sync"}
-                  onClick={() => void downloadAndOpenInSync()}
-                >
-                  <Sparkles className="size-4" aria-hidden />
-                  {selectedEn && selectedAr ? "Merge & Open in 4K Sync" : "Open in 4K Sync"}
-                </Button>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                <div className="text-sm">
+                  <p className="font-medium">
+                    {baseCandidate && mergeCandidate
+                      ? `Ready: ${languageLabel(baseLang)} (Base) + ${languageLabel(mergeLang)} (Yellow)${
+                          extraCandidates.length > 0
+                            ? ` + ${extraCandidates.map((e) => languageLabel(e.lang)).join(", ")} in folder`
+                            : ""
+                        }`
+                      : "Select a Base and Merge subtitle below to run the Preset"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {settings.autoSaveDir
+                      ? `Preset converts all selected files to UTF-8 SRT and saves directly to ${settings.autoSaveDir}/srt-<name>/`
+                      : "Tip: Set an auto-save folder in Settings for 1-click folder saving."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    disabled={!baseCandidate || !mergeCandidate}
+                    pending={runningAction === "preset"}
+                    onClick={() => void downloadAndRunPreset()}
+                  >
+                    <FolderArchive className="size-4" aria-hidden />
+                    Download & Run Preset
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!baseCandidate && !mergeCandidate && extraCandidates.length === 0}
+                    pending={runningAction === "sync"}
+                    onClick={() => void downloadAndOpenInSync()}
+                  >
+                    <Sparkles className="size-4" aria-hidden />
+                    {baseCandidate && mergeCandidate ? "Merge & Open in 4K Sync" : "Open in 4K Sync"}
+                  </Button>
+                </div>
               </div>
             </CardContent>
           </Card>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <CandidateColumn
-              title={`English (Base) · ${enCandidates.length}`}
-              candidates={enCandidates}
-              selectedId={selectedEnId}
-              onSelect={setSelectedEnId}
-              onDownloadSingle={(c) => void saveSingleCandidate(c)}
-              downloadingSingle={runningAction === "single"}
-            />
-            <CandidateColumn
-              title={`Arabic (Merge) · ${arCandidates.length}`}
-              candidates={arCandidates}
-              selectedId={selectedArId}
-              onSelect={setSelectedArId}
-              onDownloadSingle={(c) => void saveSingleCandidate(c)}
-              downloadingSingle={runningAction === "single"}
-            />
+            {activeLanguages.map((code) => {
+              const list = candidatesByLang[code] ?? [];
+              const roleBadge =
+                code === baseLang
+                  ? "Base"
+                  : code === mergeLang
+                    ? "Merge (Yellow)"
+                    : "Extra in folder";
+              return (
+                <CandidateColumn
+                  key={code}
+                  title={`${languageLabel(code)} · ${list.length}`}
+                  roleBadge={roleBadge}
+                  candidates={list}
+                  selectedId={selectedByLang[code] ?? null}
+                  onSelect={(id) =>
+                    setSelectedByLang((prev) => ({
+                      ...prev,
+                      [code]: prev[code] === id && code !== baseLang && code !== mergeLang ? null : id,
+                    }))
+                  }
+                  onDownloadSingle={(c) => void saveSingleCandidate(c)}
+                  downloadingSingle={runningAction === "single"}
+                />
+              );
+            })}
           </div>
         </>
       ) : null}
@@ -551,6 +686,7 @@ export function FetchPage({
 
 function CandidateColumn({
   title,
+  roleBadge,
   candidates,
   selectedId,
   onSelect,
@@ -558,6 +694,7 @@ function CandidateColumn({
   downloadingSingle,
 }: {
   title: string;
+  roleBadge: string;
   candidates: SubtitleCandidate[];
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -566,14 +703,15 @@ function CandidateColumn({
 }) {
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
         <CardTitle className="text-base">{title}</CardTitle>
+        <Badge variant="outline">{roleBadge}</Badge>
       </CardHeader>
       <CardContent>
         {candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground">No subtitles found for this language.</p>
         ) : (
-          <div className="max-h-[460px] divide-y divide-border overflow-y-auto rounded-lg border border-border">
+          <div className="max-h-[420px] divide-y divide-border overflow-y-auto rounded-lg border border-border">
             {candidates.map((c) => {
               const selected = c.id === selectedId;
               return (

@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { CheckCircle2, FolderOpen, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Field, OptionCheckbox } from "@/client/components/Fields";
+import { ChoiceSelect, Field, OptionCheckbox } from "@/client/components/Fields";
 import { PageHeader } from "@/client/components/PageHeader";
 import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
@@ -11,6 +11,7 @@ import { Input } from "@/client/components/ui/input";
 import { formatBytes } from "@/client/lib/format";
 import { DesktopBackLink, DesktopPage as Page, type DesktopRoute } from "../components/DesktopShell";
 import { OptionsCard } from "../components/DesktopToolForm";
+import { SUPPORTED_LANGUAGES, type SubtitleLanguageCode } from "../languages";
 import {
   getSettings,
   openFolderInFileManager,
@@ -73,6 +74,31 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
 
   async function toggleAllTools(checked: boolean) {
     const next = await saveSettings({ ...settings, autoSaveAllTools: checked });
+    setSettings(next);
+  }
+
+  async function toggleFetchLanguage(code: SubtitleLanguageCode, checked: boolean) {
+    const current = settings.fetchLanguages;
+    const nextLangs = checked
+      ? Array.from(new Set([...current, code]))
+      : current.filter((c) => c !== code);
+    if (nextLangs.length === 0) {
+      toast.error("Keep at least one language enabled.");
+      return;
+    }
+    const next = await saveSettings({ ...settings, fetchLanguages: nextLangs });
+    setSettings(next);
+  }
+
+  async function updateDefaultPair(field: "defaultBaseLanguage" | "defaultMergeLanguage", code: SubtitleLanguageCode) {
+    const ensured = settings.fetchLanguages.includes(code)
+      ? settings.fetchLanguages
+      : [...settings.fetchLanguages, code];
+    const next = await saveSettings({
+      ...settings,
+      [field]: code,
+      fetchLanguages: ensured,
+    });
     setSettings(next);
   }
 
@@ -181,6 +207,42 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
         >
           Also save outputs from other tools (Sync, Convert, Clean, Merge, UTF-8) into this folder automatically
         </OptionCheckbox>
+      </OptionsCard>
+
+      <OptionsCard title="Automatic Fetch & Preset Languages">
+        <p className="text-sm text-muted-foreground">
+          Choose which languages <strong>Fetch Subtitles</strong> searches automatically, and which two tracks default to <strong>Base</strong> and <strong>Merge (Yellow)</strong>. Any extra selected languages are also converted to UTF-8 SRT and saved into the <code className="font-mono text-xs">srt-&lt;base-name&gt;/</code> folder.
+        </p>
+
+        <div className="flex flex-wrap gap-3">
+          {SUPPORTED_LANGUAGES.map((lang) => (
+            <OptionCheckbox
+              key={lang.code}
+              name={`lang-${lang.code}`}
+              checked={settings.fetchLanguages.includes(lang.code)}
+              onChange={(checked) => void toggleFetchLanguage(lang.code, checked)}
+            >
+              {lang.label} <span className="text-muted-foreground">({lang.nativeLabel})</span>
+            </OptionCheckbox>
+          ))}
+        </div>
+
+        <div className="grid gap-4 pt-2 sm:grid-cols-2">
+          <ChoiceSelect
+            label="Default Base track"
+            value={settings.defaultBaseLanguage}
+            onChange={(val) => void updateDefaultPair("defaultBaseLanguage", val)}
+            items={SUPPORTED_LANGUAGES.map((l) => ({ value: l.code, label: `${l.label} (${l.nativeLabel})` }))}
+            testId="default-base-lang"
+          />
+          <ChoiceSelect
+            label="Default Merge track (Yellow)"
+            value={settings.defaultMergeLanguage}
+            onChange={(val) => void updateDefaultPair("defaultMergeLanguage", val)}
+            items={SUPPORTED_LANGUAGES.map((l) => ({ value: l.code, label: `${l.label} (${l.nativeLabel})` }))}
+            testId="default-merge-lang"
+          />
+        </div>
       </OptionsCard>
 
       <OptionsCard title="Subtitle Providers (API Keys)">

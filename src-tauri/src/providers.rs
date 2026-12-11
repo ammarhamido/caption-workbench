@@ -147,7 +147,27 @@ fn normalize_lang(raw: &str) -> String {
     match l.as_str() {
         "ar" | "ara" | "arabic" => "ar".to_string(),
         "en" | "eng" | "english" => "en".to_string(),
+        "ru" | "rus" | "russian" => "ru".to_string(),
+        "uk" | "ukr" | "ua" | "ukrainian" => "uk".to_string(),
+        "fr" | "fre" | "fra" | "french" => "fr".to_string(),
+        "de" | "ger" | "deu" | "german" => "de".to_string(),
+        "es" | "spa" | "spanish" => "es".to_string(),
+        "tr" | "tur" | "turkish" => "tr".to_string(),
         other => other.to_string(),
+    }
+}
+
+fn subsource_lang_name(code: &str) -> &str {
+    match code {
+        "ar" => "arabic",
+        "en" => "english",
+        "ru" => "russian",
+        "uk" => "ukrainian",
+        "fr" => "french",
+        "de" => "german",
+        "es" => "spanish",
+        "tr" => "turkish",
+        other => other,
     }
 }
 
@@ -972,11 +992,7 @@ async fn search_subsource(
 
     let lang_names: Vec<String> = langs
         .iter()
-        .map(|l| match l.as_str() {
-            "ar" => "arabic".to_string(),
-            "en" => "english".to_string(),
-            other => other.to_string(),
-        })
+        .map(|l| subsource_lang_name(l).to_string())
         .collect();
 
     let subs_res = client
@@ -1383,5 +1399,17 @@ mod tests {
         assert!(c1.score > c2.score + 150);
         assert!(c1.match_reasons.contains(&"Hash match".to_string()));
         assert!(c1.match_reasons.contains(&"Group: FLUX".to_string()));
+    }
+
+    #[test]
+    fn normalizes_russian_and_ukrainian_codes() {
+        assert_eq!(normalize_lang("RU"), "ru");
+        assert_eq!(normalize_lang("rus"), "ru");
+        assert_eq!(normalize_lang("Russian"), "ru");
+        assert_eq!(normalize_lang("UK"), "uk");
+        assert_eq!(normalize_lang("ukr"), "uk");
+        assert_eq!(normalize_lang("Ukrainian"), "uk");
+        assert_eq!(subsource_lang_name("ru"), "russian");
+        assert_eq!(subsource_lang_name("uk"), "ukrainian");
     }
 }

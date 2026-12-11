@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { BaseDirectory, exists, mkdir, readFile, readTextFile, remove, writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { isSupportedLanguage, type SubtitleLanguageCode } from "./languages";
 
 export type DesktopTool = "convert" | "shift" | "clean" | "merge" | "encoding" | "preset";
 export type DesktopStatus = "done" | "partial" | "failed";
@@ -16,6 +17,9 @@ export interface ProviderSettings {
 export interface DesktopSettings {
   autoSaveDir: string | null;
   autoSaveAllTools: boolean;
+  fetchLanguages: SubtitleLanguageCode[];
+  defaultBaseLanguage: SubtitleLanguageCode;
+  defaultMergeLanguage: SubtitleLanguageCode;
   providers: ProviderSettings;
 }
 
@@ -62,9 +66,14 @@ const DEFAULT_PROVIDERS: ProviderSettings = {
   tmdbToken: "",
 };
 
+const DEFAULT_FETCH_LANGUAGES: SubtitleLanguageCode[] = ["en", "ar", "ru", "uk"];
+
 const DEFAULT_SETTINGS: DesktopSettings = {
   autoSaveDir: null,
   autoSaveAllTools: true,
+  fetchLanguages: [...DEFAULT_FETCH_LANGUAGES],
+  defaultBaseLanguage: "en",
+  defaultMergeLanguage: "ar",
   providers: { ...DEFAULT_PROVIDERS },
 };
 
@@ -74,9 +83,25 @@ let initialized = false;
 
 function normalizeSettings(parsed: Partial<DesktopSettings>): DesktopSettings {
   const p = (parsed.providers ?? {}) as Partial<ProviderSettings>;
+  const rawLangs = Array.isArray(parsed.fetchLanguages)
+    ? parsed.fetchLanguages.filter((c): c is SubtitleLanguageCode => typeof c === "string" && isSupportedLanguage(c))
+    : [];
+  const fetchLanguages = rawLangs.length > 0 ? Array.from(new Set(rawLangs)) : [...DEFAULT_FETCH_LANGUAGES];
+  const defaultBaseLanguage =
+    typeof parsed.defaultBaseLanguage === "string" && isSupportedLanguage(parsed.defaultBaseLanguage)
+      ? parsed.defaultBaseLanguage
+      : "en";
+  const defaultMergeLanguage =
+    typeof parsed.defaultMergeLanguage === "string" && isSupportedLanguage(parsed.defaultMergeLanguage)
+      ? parsed.defaultMergeLanguage
+      : "ar";
+
   return {
     autoSaveDir: typeof parsed.autoSaveDir === "string" && parsed.autoSaveDir ? parsed.autoSaveDir : null,
     autoSaveAllTools: typeof parsed.autoSaveAllTools === "boolean" ? parsed.autoSaveAllTools : true,
+    fetchLanguages,
+    defaultBaseLanguage,
+    defaultMergeLanguage,
     providers: {
       opensubtitlesApiKey: typeof p.opensubtitlesApiKey === "string" ? p.opensubtitlesApiKey : "",
       opensubtitlesUsername: typeof p.opensubtitlesUsername === "string" ? p.opensubtitlesUsername : "",

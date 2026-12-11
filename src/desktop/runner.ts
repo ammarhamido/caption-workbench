@@ -218,8 +218,9 @@ async function runDesktopPreset(
 ): Promise<string> {
   const base = filesMap.base?.[0];
   const other = filesMap.merge?.[0];
+  const extras = filesMap.extras ?? [];
   if (!base || !other) throw new SubtitleError("Add a base file and a file to merge.");
-  const uploads = await expand([base, other], false);
+  const uploads = await expand([base, other, ...extras], false);
   const inputs: StagedFile[] = uploads.map((u) => ({
     role: "input",
     name: u.name,
@@ -227,7 +228,7 @@ async function runDesktopPreset(
     size: u.size ?? u.bytes.length,
     error: u.error ?? null,
   }));
-  if (uploads.length !== 2) throw new SubtitleError("Preset takes one base file and one file to merge.");
+  if (uploads.length < 2) throw new SubtitleError("Preset takes at least one base file and one file to merge.");
 
   const converted = uploads.map((u, i) => {
     if (u.error) return null;
@@ -248,11 +249,15 @@ async function runDesktopPreset(
   let autoSavedPath: string | null = null;
 
   if (converted[0] !== null && converted[1] !== null) {
-    const baseOut = converted[0]!;
-    const mergeOut =
-      converted[1]!.name === baseOut.name
-        ? { ...converted[1]!, name: `${baseName(converted[1]!.name)} (2).srt` }
-        : converted[1]!;
+    const rawSrtOutputs = [
+      converted[0]!,
+      converted[1]!,
+      ...converted.slice(2).filter((item): item is NonNullable<typeof item> => item !== null),
+    ];
+    const uniqueSrtOutputs = unique(rawSrtOutputs);
+    const baseOut = uniqueSrtOutputs[0]!;
+    const mergeOut = uniqueSrtOutputs[1]!;
+
     const mergedOut = merge(baseOut, mergeOut, {
       mode: "nearest",
       thresholdMs,
@@ -261,20 +266,22 @@ async function runDesktopPreset(
       mergeColor: "yellow",
       mergeOnTop: false,
     });
-    const zipBytes = zipSync({
-      [`${folderName}/${mergedOut.name}`]: utf8.encode(mergedOut.text),
-      [`${folderName}/${baseOut.name}`]: utf8.encode(baseOut.text),
-      [`${folderName}/${mergeOut.name}`]: utf8.encode(mergeOut.text),
-    });
-    outputs.push(mergedOut, baseOut, mergeOut, { name: `${folderName}.zip`, bytes: zipBytes });
+
+    const folderTextOutputs = [mergedOut, ...uniqueSrtOutputs];
+    const zipEntries: Record<string, Uint8Array> = {};
+    for (const item of folderTextOutputs) {
+      zipEntries[`${folderName}/${item.name}`] = utf8.encode(item.text);
+    }
+    const zipBytes = zipSync(zipEntries);
+    outputs.push(...folderTextOutputs, { name: `${folderName}.zip`, bytes: zipBytes });
 
     const settings = getSettings();
     if (settings.autoSaveDir) {
-      autoSavedPath = await saveFilesToFolder(settings.autoSaveDir, folderName, [
-        { name: mergedOut.name, bytes: utf8.encode(mergedOut.text) },
-        { name: baseOut.name, bytes: utf8.encode(baseOut.text) },
-        { name: mergeOut.name, bytes: utf8.encode(mergeOut.text) },
-      ]);
+      autoSavedPath = await saveFilesToFolder(
+        settings.autoSaveDir,
+        folderName,
+        folderTextOutputs.map((item) => ({ name: item.name, bytes: utf8.encode(item.text) })),
+      );
     }
   }
 

@@ -110,6 +110,18 @@ describe("encoding", () => {
     expect(detectEncoding(cp1256)).toBe("windows-1256");
     expect(decode(cp1256, "windows-1256")).toBe("مرحبا بكم في هذا الفيلم العربي");
   });
+
+  it("detects and decodes Ukrainian Windows-1251", () => {
+    // "Привіт, як справи? Їжак та єнот ґанок." in Windows-1251
+    const uk1251 = new Uint8Array([
+      0xcf, 0xf0, 0xe8, 0xe2, 0xb3, 0xf2, 0x2c, 0x20, 0xff, 0xea, 0x20,
+      0xf1, 0xef, 0xf0, 0xe0, 0xe2, 0xe8, 0x3f, 0x20, 0xaf, 0xe6, 0xe0,
+      0xea, 0x20, 0xf2, 0xe0, 0x20, 0xba, 0xed, 0xee, 0xf2, 0x20, 0xb4,
+      0xe0, 0xed, 0xee, 0xea, 0x2e,
+    ]);
+    expect(detectEncoding(uk1251)).toBe("windows-1251");
+    expect(decode(uk1251, "windows-1251")).toBe("Привіт, як справи? Їжак та єнот ґанок.");
+  });
 });
 
 describe("mergePreset", () => {

@@ -16,6 +16,7 @@ function baseStem(name: string): string {
 export function PresetPage({ onNavigate }: { onNavigate: (to: DesktopRoute) => void }) {
   const [base, setBase] = useState<File[]>([]);
   const [other, setOther] = useState<File[]>([]);
+  const [extras, setExtras] = useState<File[]>([]);
   const [threshold, setThreshold] = useState("1000");
   const [joinLines, setJoinLines] = useState(false);
   const settings = getSettings();
@@ -37,7 +38,7 @@ export function PresetPage({ onNavigate }: { onNavigate: (to: DesktopRoute) => v
       />
       <DesktopToolForm
         tool="preset"
-        files={{ base, merge: other }}
+        files={{ base, merge: other, extras }}
         options={{ thresholdMs: Number(threshold), joinLines }}
         check={check}
         onNavigate={onNavigate}
@@ -47,6 +48,13 @@ export function PresetPage({ onNavigate }: { onNavigate: (to: DesktopRoute) => v
           <FileDrop label="Base file" files={base} onChange={setBase} multiple={false} testId="base-file-input" />
           <FileDrop label="File to merge" files={other} onChange={setOther} multiple={false} testId="merge-file-input" />
         </div>
+        <FileDrop
+          label="Extra subtitle files to convert to UTF-8 SRT & save in folder (optional — e.g. Russian, Ukrainian)"
+          files={extras}
+          onChange={setExtras}
+          multiple={true}
+          testId="extra-files-input"
+        />
 
         <OptionsCard title="Preset rules">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
