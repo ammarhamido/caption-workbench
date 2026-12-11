@@ -16,6 +16,9 @@ export function AppNav() {
       <Link to="/" className={LINK} activeOptions={{ exact: true }}>
         Tools
       </Link>
+      <Link to="/preset" className={LINK}>
+        Preset
+      </Link>
       <Link to="/jobs" className={LINK}>
         Jobs
       </Link>

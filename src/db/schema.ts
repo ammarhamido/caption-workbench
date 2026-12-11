@@ -14,7 +14,7 @@ export const jobs = sqliteTable(
     id: text("id").primaryKey(),
     ownerId: text("owner_id").notNull(),
     tool: text("tool", {
-      enum: ["convert", "shift", "clean", "merge", "encoding"],
+      enum: ["convert", "shift", "clean", "merge", "encoding", "preset"],
     }).notNull(),
     optionsJson: text("options_json").notNull(),
     status: text("status", { enum: ["done", "partial", "failed"] }).notNull(),

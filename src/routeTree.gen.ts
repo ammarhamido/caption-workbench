@@ -16,6 +16,7 @@ import { Route as ConvertRouteImport } from './routes/convert'
 import { Route as EncodingRouteImport } from './routes/encoding'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as MergeRouteImport } from './routes/merge'
+import { Route as PresetRouteImport } from './routes/preset'
 import { Route as ShiftRouteImport } from './routes/shift'
 import { Route as FilesFileIdRouteImport } from './routes/files.$fileId'
 import { Route as JobsIndexRouteImport } from './routes/jobs.index'
@@ -58,6 +59,11 @@ const HealthRoute = HealthRouteImport.update({
 const MergeRoute = MergeRouteImport.update({
   id: '/merge',
   path: '/merge',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PresetRoute = PresetRouteImport.update({
+  id: '/preset',
+  path: '/preset',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ShiftRoute = ShiftRouteImport.update({
@@ -109,6 +115,7 @@ export interface FileRoutesByFullPath {
   '/encoding': typeof EncodingRoute
   '/health': typeof HealthRoute
   '/merge': typeof MergeRoute
+  '/preset': typeof PresetRoute
   '/shift': typeof ShiftRoute
   '/files/$fileId': typeof FilesFileIdRoute
   '/jobs/$jobId': typeof JobsJobIdRoute
@@ -126,6 +133,7 @@ export interface FileRoutesByTo {
   '/encoding': typeof EncodingRoute
   '/health': typeof HealthRoute
   '/merge': typeof MergeRoute
+  '/preset': typeof PresetRoute
   '/shift': typeof ShiftRoute
   '/files/$fileId': typeof FilesFileIdRoute
   '/jobs/$jobId': typeof JobsJobIdRoute
@@ -144,6 +152,7 @@ export interface FileRoutesById {
   '/encoding': typeof EncodingRoute
   '/health': typeof HealthRoute
   '/merge': typeof MergeRoute
+  '/preset': typeof PresetRoute
   '/shift': typeof ShiftRoute
   '/files/$fileId': typeof FilesFileIdRoute
   '/jobs/$jobId': typeof JobsJobIdRoute
@@ -163,6 +172,7 @@ export interface FileRouteTypes {
     | '/encoding'
     | '/health'
     | '/merge'
+    | '/preset'
     | '/shift'
     | '/files/$fileId'
     | '/jobs/$jobId'
@@ -180,6 +190,7 @@ export interface FileRouteTypes {
     | '/encoding'
     | '/health'
     | '/merge'
+    | '/preset'
     | '/shift'
     | '/files/$fileId'
     | '/jobs/$jobId'
@@ -197,6 +208,7 @@ export interface FileRouteTypes {
     | '/encoding'
     | '/health'
     | '/merge'
+    | '/preset'
     | '/shift'
     | '/files/$fileId'
     | '/jobs/$jobId'
@@ -215,6 +227,7 @@ export interface RootRouteChildren {
   EncodingRoute: typeof EncodingRoute
   HealthRoute: typeof HealthRoute
   MergeRoute: typeof MergeRoute
+  PresetRoute: typeof PresetRoute
   ShiftRoute: typeof ShiftRoute
   FilesFileIdRoute: typeof FilesFileIdRoute
   JobsJobIdRoute: typeof JobsJobIdRoute
@@ -274,6 +287,13 @@ declare module '@tanstack/react-router' {
       path: '/merge'
       fullPath: '/merge'
       preLoaderRoute: typeof MergeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/preset': {
+      id: '/preset'
+      path: '/preset'
+      fullPath: '/preset'
+      preLoaderRoute: typeof PresetRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/shift': {
@@ -343,6 +363,7 @@ const rootRouteChildren: RootRouteChildren = {
   EncodingRoute: EncodingRoute,
   HealthRoute: HealthRoute,
   MergeRoute: MergeRoute,
+  PresetRoute: PresetRoute,
   ShiftRoute: ShiftRoute,
   FilesFileIdRoute: FilesFileIdRoute,
   JobsJobIdRoute: JobsJobIdRoute,

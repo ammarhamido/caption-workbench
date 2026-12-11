@@ -1,5 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Download } from "lucide-react";
+import { Download, FolderDown } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { BackLink } from "@/client/components/BackLink";
 import { ConfirmDelete } from "@/client/components/ConfirmDelete";
 import { StatusBadge } from "@/client/components/JobsTable";
@@ -47,6 +49,7 @@ function JobPage() {
   const { job, preview } = data;
   const inputs = job.files.filter((f) => f.role === "input");
   const outputs = job.files.filter((f) => f.role === "output");
+  const folderName = typeof job.options.folderName === "string" ? job.options.folderName : "";
 
   return (
     <Page>
@@ -75,6 +78,10 @@ function JobPage() {
       />
 
       <OptionsSummary tool={job.tool} options={job.options} />
+
+      {job.tool === "preset" && outputs.length > 0 ? (
+        <PresetFolderActions folderName={folderName} outputs={outputs} />
+      ) : null}
 
       <div className="space-y-6" data-testid="job-files">
         <FileList title="Results" files={outputs} testId="output-link" empty="No file could be processed." tool={job.tool} />
@@ -134,7 +141,7 @@ function FileList({
                   </p>
                 ) : null}
               </div>
-              {tool === "encoding" && file.encoding ? (
+              {(tool === "encoding" || tool === "preset") && file.encoding ? (
                 <span className="text-muted-foreground" data-testid="detected-encoding">
                   Read as {file.encoding.toUpperCase()}
                 </span>
@@ -199,7 +206,93 @@ function describe(tool: string, o: Record<string, Json>): [string, string][] {
     if (o.mergeOnTop) rows.push(["Merged text", "At the top"]);
     return rows;
   }
+  if (tool === "preset") {
+    const rows: [string, string][] = [
+      ["Mode", "Nearest cue"],
+      ["Threshold", `${String(o.thresholdMs ?? 1000)} ms`],
+      ["Merged colour", "yellow"],
+      ["Merged text", "Bottom (not at top)"],
+    ];
+    if (o.folderName) rows.push(["Output folder", String(o.folderName)]);
+    return rows;
+  }
   return [["Encoding", o.encoding === "auto" ? "Detected" : String(o.encoding).toUpperCase()]];
+}
+
+interface WritableHandle {
+  write(data: ArrayBuffer): Promise<void>;
+  close(): Promise<void>;
+}
+
+interface DirectoryHandle {
+  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<{
+    createWritable(): Promise<WritableHandle>;
+  }>;
+}
+
+function PresetFolderActions({ folderName, outputs }: { folderName: string; outputs: JobFile[] }) {
+  const [saving, setSaving] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const zipFile = outputs.find((f) => f.name.toLowerCase().endsWith(".zip") && f.downloadable);
+  const srtFiles = outputs.filter((f) => !f.name.toLowerCase().endsWith(".zip") && f.downloadable);
+  const targetFolder = folderName || "srt-subtitles";
+
+  async function saveToFolder() {
+    setFolderError(null);
+    const picker = (window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: "read" | "readwrite" }) => Promise<DirectoryHandle>;
+    }).showDirectoryPicker;
+    if (!picker) {
+      setFolderError("Direct folder saving works in Chrome and Edge. Use the ZIP download instead.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const root = await picker({ mode: "readwrite" });
+      const dir = await root.getDirectoryHandle(targetFolder, { create: true });
+      for (const file of srtFiles) {
+        const res = await fetch(`/files/${file.id}`);
+        if (!res.ok) throw new Error(`Couldn't download ${file.name}.`);
+        const buf = await res.arrayBuffer();
+        const handle = await dir.getFileHandle(file.name, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(buf);
+        await writable.close();
+      }
+      toast.success(`Saved ${srtFiles.length} files to ${targetFolder}/`);
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      setFolderError(cause instanceof Error ? cause.message : "Couldn't save the folder.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Save folder “{targetFolder}”</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          {zipFile ? (
+            <Button render={<a href={`/files/${zipFile.id}`} download={zipFile.name} />} data-testid="download-preset-zip">
+              <Download className="size-4" aria-hidden />
+              Download {zipFile.name}
+            </Button>
+          ) : null}
+          {srtFiles.length > 0 ? (
+            <Button type="button" variant="outline" pending={saving} onClick={() => void saveToFolder()} data-testid="save-preset-folder">
+              <FolderDown className="size-4" aria-hidden />
+              Save folder to device
+            </Button>
+          ) : null}
+        </div>
+        {folderError ? <p className="text-sm text-destructive">{folderError}</p> : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 function OptionsSummary({ tool, options }: { tool: string; options: Record<string, Json> }) {

@@ -20,6 +20,7 @@ const ENCODINGS = [
   { value: "iso-8859-2", label: "Central European (ISO-8859-2)" },
   { value: "windows-1251", label: "Cyrillic (Windows-1251)" },
   { value: "iso-8859-5", label: "Cyrillic (ISO-8859-5)" },
+  { value: "windows-1256", label: "Arabic (Windows-1256)" },
   { value: "utf-16le", label: "UTF-16 LE" },
   { value: "utf-16be", label: "UTF-16 BE" },
   { value: "utf-8", label: "UTF-8" },

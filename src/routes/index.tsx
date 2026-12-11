@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRightLeft, Clock, Combine, FileType, Sparkles } from "lucide-react";
+import { ArrowRightLeft, Clock, Combine, FileType, FolderArchive, Sparkles } from "lucide-react";
 import { Page } from "@/client/components/Page";
 import { PageHeader } from "@/client/components/PageHeader";
 import { JobsTable } from "@/client/components/JobsTable";
@@ -39,6 +39,24 @@ function Home() {
           </Link>
         ))}
       </div>
+      <section className="space-y-3">
+        <h2 className="text-base font-semibold tracking-tight">Presets</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Link to="/preset" data-testid="preset-utf8-merge" className="group rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+            <Card className="h-full transition-colors group-hover:bg-muted/50">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <FolderArchive className="size-4 text-muted-foreground" aria-hidden />
+                  UTF-8 + Nearest Merge
+                </CardTitle>
+                <CardDescription>
+                  Convert Base and Merge files to UTF-8 SRT, merge nearest cues in Yellow (bottom), and save all files to srt-&lt;base-name&gt;.
+                </CardDescription>
+              </CardHeader>
+            </Card>
+          </Link>
+        </div>
+      </section>
       {jobs.length > 0 ? (
         <section className="space-y-3">
           <div className="flex items-baseline justify-between">

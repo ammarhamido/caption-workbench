@@ -18,3 +18,9 @@ node_modules
 
 # `everyapp release`'s tarball
 everyapp-release.tar.gz
+
+# Tauri desktop build outputs
+dist-desktop/
+src-tauri/target/
+src-tauri/gen/
+releases/

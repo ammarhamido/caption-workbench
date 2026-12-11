@@ -12,3 +12,10 @@ An EveryApp app: a private web app on the person's Cloudflare account, behind th
 - Colours come from the tokens in `src/client/styles/app.css` (`bg-card`, `text-muted-foreground`, `border-border`, `text-primary`), which switch with light and dark. Don't hand-write `.card` or `.button` classes, don't use raw colours such as `bg-white` or `text-neutral-500`, and don't pick a font: the app uses the system font.
 - `pnpm dev` to try it, `pnpm test` and `pnpm types:check` before a pull request, `pnpm run deploy` to ship. Never `cf deploy` or `wrangler deploy`.
 - When identity, public routes, tools, secrets or queries change, review the diff against https://everyapp.com/docs/agent/security-review.md (`/security-review` in Claude Code).
+
+## Desktop App (Tauri v2 — macOS / Windows / Linux)
+
+This repository also builds as an offline Tauri v2 desktop app (`src/desktop/`, `src-tauri/`, `vite.desktop.config.ts`) sharing `src/server/subtitles/`.
+
+- **Before editing or building the desktop edition on any OS**, read `ai-agents/README.md`, `ai-agents/ARCHITECTURE.md`, and `ai-agents/OS_BUILD_AND_SETUP.md` (and `.agents/skills/caption-workbench-desktop/SKILL.md`).
+- Run `pnpm tauri dev` for desktop live reload, `pnpm test && pnpm types:check && pnpm build:desktop` to verify, and `pnpm tauri build` to package (`.app`/`.dmg` on macOS, `.exe`/`.msi` on Windows).
