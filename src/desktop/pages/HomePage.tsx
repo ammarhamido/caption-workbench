@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Clock, Combine, FileType, FolderArchive, Settings, Sparkles } from "lucide-react";
+import { ArrowRightLeft, Clock, CloudDownload, Combine, FileType, FolderArchive, Settings, Sparkles } from "lucide-react";
 import { PageHeader } from "@/client/components/PageHeader";
 import { Badge } from "@/client/components/ui/badge";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/client/components/ui/card";
@@ -8,6 +8,7 @@ import { getSettings, listDesktopJobs } from "../storage";
 import { DesktopPage as Page, type DesktopRoute } from "../components/DesktopShell";
 
 const TOOLS: { to: DesktopRoute; id: string; icon: typeof ArrowRightLeft; title: string; text: string }[] = [
+  { to: "/fetch", id: "fetch", icon: CloudDownload, title: "Fetch Subtitles", text: "Auto-match & download English + Arabic subtitles by video hash from OpenSubtitles, SubDL & SubSource." },
   { to: "/sync", id: "sync", icon: Clock, title: "Sync & Shift timing", text: "Preview with 4K video and shift subtitles accurately in milliseconds, or shift batches." },
   { to: "/convert", id: "convert", icon: ArrowRightLeft, title: "Convert", text: "ASS, WebVTT, SBV, MicroDVD, SAMI, TTML and more to SRT, WebVTT or plain text." },
   { to: "/clean", id: "clean", icon: Sparkles, title: "Clean", text: "Remove hearing-impaired notes, speaker names, credits, tags and repeats." },

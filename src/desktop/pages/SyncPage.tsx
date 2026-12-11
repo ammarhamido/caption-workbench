@@ -22,6 +22,7 @@ import { writeSrt } from "@/server/subtitles/write";
 import { DesktopBackLink, DesktopPage as Page, type DesktopRoute } from "../components/DesktopShell";
 import { checkDesktopBatch, DesktopToolForm, OptionsCard } from "../components/DesktopToolForm";
 import { getSettings, saveDesktopJob, saveFilesToFolder } from "../storage";
+import type { SyncHandoff } from "./FetchPage";
 
 interface VideoPreviewInfo {
   previewPath: string;
@@ -99,7 +100,15 @@ function renderInlineTags(input: string): ReactNode[] {
   return tokens;
 }
 
-export function SyncPage({ onNavigate }: { onNavigate: (to: DesktopRoute) => void }) {
+export function SyncPage({
+  onNavigate,
+  handoff,
+  onConsumeHandoff,
+}: {
+  onNavigate: (to: DesktopRoute) => void;
+  handoff?: SyncHandoff | null;
+  onConsumeHandoff?: () => void;
+}) {
   return (
     <Page>
       <PageHeader
@@ -113,7 +122,7 @@ export function SyncPage({ onNavigate }: { onNavigate: (to: DesktopRoute) => voi
           <TabsTrigger value="batch-shift">Batch Shift</TabsTrigger>
         </TabsList>
         <TabsContent value="video-sync" className="pt-4">
-          <VideoSyncWorkspace onNavigate={onNavigate} />
+          <VideoSyncWorkspace onNavigate={onNavigate} handoff={handoff} onConsumeHandoff={onConsumeHandoff} />
         </TabsContent>
         <TabsContent value="batch-shift" className="pt-4">
           <BatchShiftWorkspace onNavigate={onNavigate} />
@@ -123,7 +132,15 @@ export function SyncPage({ onNavigate }: { onNavigate: (to: DesktopRoute) => voi
   );
 }
 
-function VideoSyncWorkspace({ onNavigate }: { onNavigate: (to: DesktopRoute) => void }) {
+function VideoSyncWorkspace({
+  onNavigate,
+  handoff,
+  onConsumeHandoff,
+}: {
+  onNavigate: (to: DesktopRoute) => void;
+  handoff?: SyncHandoff | null;
+  onConsumeHandoff?: () => void;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const [subName, setSubName] = useState<string | null>(null);
@@ -264,19 +281,8 @@ function VideoSyncWorkspace({ onNavigate }: { onNavigate: (to: DesktopRoute) => 
     }
   }
 
-  async function pickVideoFile() {
+  async function loadVideoFromPath(selected: string) {
     setVideoError(null);
-    const selected = await open({
-      multiple: false,
-      title: "Choose 4K / HD video file",
-      filters: [
-        {
-          name: "Video",
-          extensions: ["mkv", "mp4", "mov", "m4v", "webm", "avi", "ts"],
-        },
-      ],
-    });
-    if (typeof selected !== "string" || !selected) return;
     setVideoName(fileNameFromPath(selected));
     setVideoLoading(true);
     try {
@@ -293,6 +299,31 @@ function VideoSyncWorkspace({ onNavigate }: { onNavigate: (to: DesktopRoute) => 
       setVideoLoading(false);
     }
   }
+
+  async function pickVideoFile() {
+    setVideoError(null);
+    const selected = await open({
+      multiple: false,
+      title: "Choose 4K / HD video file",
+      filters: [
+        {
+          name: "Video",
+          extensions: ["mkv", "mp4", "mov", "m4v", "webm", "avi", "ts"],
+        },
+      ],
+    });
+    if (typeof selected !== "string" || !selected) return;
+    await loadVideoFromPath(selected);
+  }
+
+  useEffect(() => {
+    if (!handoff) return;
+    loadSubtitleBytes(handoff.subtitleName, handoff.subtitleBytes);
+    if (handoff.videoPath) {
+      void loadVideoFromPath(handoff.videoPath);
+    }
+    onConsumeHandoff?.();
+  }, [handoff]);
 
   function applyGlobalOffset(next: number) {
     const rounded = Math.round(next);

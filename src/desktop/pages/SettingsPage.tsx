@@ -1,16 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Trash2 } from "lucide-react";
+import { CheckCircle2, FolderOpen, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { OptionCheckbox } from "@/client/components/Fields";
+import { Field, OptionCheckbox } from "@/client/components/Fields";
 import { PageHeader } from "@/client/components/PageHeader";
 import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
+import { Input } from "@/client/components/ui/input";
 import { formatBytes } from "@/client/lib/format";
 import { DesktopBackLink, DesktopPage as Page, type DesktopRoute } from "../components/DesktopShell";
 import { OptionsCard } from "../components/DesktopToolForm";
-import { getSettings, openFolderInFileManager, saveSettings, type DesktopSettings } from "../storage";
+import {
+  getSettings,
+  openFolderInFileManager,
+  saveSettings,
+  type DesktopSettings,
+  type ProviderSettings,
+} from "../storage";
 
 interface FfmpegStatus {
   available: boolean;
@@ -29,6 +36,8 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
   const [ffmpeg, setFfmpeg] = useState<FfmpegStatus | null>(null);
   const [cache, setCache] = useState<CacheStats | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [savingKeys, setSavingKeys] = useState(false);
 
   async function refreshDiagnostics() {
     try {
@@ -65,6 +74,40 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
   async function toggleAllTools(checked: boolean) {
     const next = await saveSettings({ ...settings, autoSaveAllTools: checked });
     setSettings(next);
+  }
+
+  function updateProvider(field: keyof ProviderSettings, value: string) {
+    setSettings((prev) => ({
+      ...prev,
+      providers: { ...prev.providers, [field]: value },
+    }));
+  }
+
+  async function saveProviderKeys() {
+    setSavingKeys(true);
+    try {
+      const next = await saveSettings(settings);
+      setSettings(next);
+      toast.success("Provider API keys saved locally.");
+    } finally {
+      setSavingKeys(false);
+    }
+  }
+
+  async function testProvider(provider: "opensubtitles" | "subdl" | "subsource") {
+    setTestingProvider(provider);
+    try {
+      await saveSettings(settings);
+      const msg = await invoke<string>("test_provider_key", {
+        provider,
+        credentials: settings.providers,
+      });
+      toast.success(msg);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Connection failed.");
+    } finally {
+      setTestingProvider(null);
+    }
   }
 
   async function openInFinder() {
@@ -138,6 +181,136 @@ export function SettingsPage({ onNavigate }: { onNavigate: (to: DesktopRoute) =>
         >
           Also save outputs from other tools (Sync, Convert, Clean, Merge, UTF-8) into this folder automatically
         </OptionCheckbox>
+      </OptionsCard>
+
+      <OptionsCard title="Subtitle Providers (API Keys)">
+        <p className="text-sm text-muted-foreground">
+          Keys are saved locally on your Mac inside <code className="font-mono text-xs">settings.json</code> and used directly by the Fetch tool.
+        </p>
+
+        <div className="space-y-4">
+          <Field
+            label="OpenSubtitles API Key (supports MovieHash exact sync)"
+            htmlFor="os-api-key"
+            hint="Free account at opensubtitles.com → API Consumers."
+          >
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="os-api-key"
+                type="password"
+                placeholder="Paste OpenSubtitles Api-Key"
+                value={settings.providers.opensubtitlesApiKey}
+                onChange={(e) => updateProvider("opensubtitlesApiKey", e.target.value)}
+                className="max-w-md bg-card"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                pending={testingProvider === "opensubtitles"}
+                onClick={() => void testProvider("opensubtitles")}
+              >
+                <CheckCircle2 className="size-3.5" aria-hidden />
+                Test
+              </Button>
+            </div>
+          </Field>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="OpenSubtitles Username (optional)" htmlFor="os-user">
+              <Input
+                id="os-user"
+                placeholder="Optional for higher quota"
+                value={settings.providers.opensubtitlesUsername}
+                onChange={(e) => updateProvider("opensubtitlesUsername", e.target.value)}
+                className="bg-card"
+              />
+            </Field>
+            <Field label="OpenSubtitles Password (optional)" htmlFor="os-pass">
+              <Input
+                id="os-pass"
+                type="password"
+                placeholder="Optional"
+                value={settings.providers.opensubtitlesPassword}
+                onChange={(e) => updateProvider("opensubtitlesPassword", e.target.value)}
+                className="bg-card"
+              />
+            </Field>
+          </div>
+
+          <Field
+            label="SubDL API Key (strong Arabic & Subscene archive)"
+            htmlFor="subdl-api-key"
+            hint="Free account at subdl.com → Panel → API Key (2,000 searches / 50 downloads per day)."
+          >
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="subdl-api-key"
+                type="password"
+                placeholder="Paste SubDL api_key"
+                value={settings.providers.subdlApiKey}
+                onChange={(e) => updateProvider("subdlApiKey", e.target.value)}
+                className="max-w-md bg-card"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                pending={testingProvider === "subdl"}
+                onClick={() => void testProvider("subdl")}
+              >
+                <CheckCircle2 className="size-3.5" aria-hidden />
+                Test
+              </Button>
+            </div>
+          </Field>
+
+          <Field
+            label="SubSource API Key (Subscene successor, 7,200 req/day)"
+            htmlFor="subsource-api-key"
+            hint="Free account at subsource.net → My Profile → API Key."
+          >
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="subsource-api-key"
+                type="password"
+                placeholder="Paste SubSource X-API-Key"
+                value={settings.providers.subsourceApiKey}
+                onChange={(e) => updateProvider("subsourceApiKey", e.target.value)}
+                className="max-w-md bg-card"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                pending={testingProvider === "subsource"}
+                onClick={() => void testProvider("subsource")}
+              >
+                <CheckCircle2 className="size-3.5" aria-hidden />
+                Test
+              </Button>
+            </div>
+          </Field>
+
+          <Field
+            label="TMDB API Token / Key (optional)"
+            htmlFor="tmdb-token"
+            hint="Automatically resolves IMDb ID from video filenames for cleaner matches."
+          >
+            <Input
+              id="tmdb-token"
+              type="password"
+              placeholder="Optional TMDB v4 Bearer token or v3 key"
+              value={settings.providers.tmdbToken}
+              onChange={(e) => updateProvider("tmdbToken", e.target.value)}
+              className="max-w-md bg-card"
+            />
+          </Field>
+        </div>
+
+        <Button type="button" pending={savingKeys} onClick={() => void saveProviderKeys()}>
+          Save API Keys
+        </Button>
       </OptionsCard>
 
       <OptionsCard title="4K Video & MKV Engine">

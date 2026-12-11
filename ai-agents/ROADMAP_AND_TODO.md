@@ -4,6 +4,18 @@ Use this backlog when the user asks to expand Caption Workbench.
 
 ---
 
+## Completed Core & Phase 1–2 Milestones
+- [x] **Tauri v2 Offline Desktop Shell (macOS Apple Silicon):** AppData storage (`settings.json`, `jobs.json`, `jobs/<id>/`), native folder saving, `open_folder_in_file_manager`, transparent PNG icon, and Tailwind v4 desktop build.
+- [x] **UTF-8 + Nearest Merge Preset + Windows-1256 Arabic:** Auto-detects `Windows-1256`, converts both files to UTF-8 SRT, merges nearest cues in Yellow (bottom), and packages `srt-<base-name>/`.
+- [x] **4K Video Sync Player (`Sync & 4K`):** Zero-copy `asset://` streaming, `ffmpeg -c:v copy -tag:v hvc1` remux cache for `.mkv`, frame-accurate subtitle overlay, millisecond nudges, and partial section shifts.
+- [x] **Automatic Subtitle Downloader (`Fetch`):**
+  - [x] Rust `MovieHash` & Release Parser (`src-tauri/src/fingerprint.rs`).
+  - [x] Parallel REST API clients (`src-tauri/src/providers.rs`) for OpenSubtitles, SubDL, SubSource, and optional TMDB resolver + caching.
+  - [x] Smart Scoring (`HashMatch`, `ReleaseGroup`, `Source`, `Resolution`, `Codec`, `HI`) + in-memory `.zip` extraction via `fflate`.
+  - [x] `FetchPage.tsx` + `SettingsPage.tsx` API keys & connection tester + 1-click **Download & Run Preset** and **Merge & Open in 4K Sync**.
+
+---
+
 ## Priority 1: Zero-Setup Distribution (Windows & macOS)
 - [ ] **Bundle `ffmpeg` & `ffprobe` as Tauri Sidecars (`externalBin`):**
   - Currently `src-tauri/src/lib.rs` expects `ffmpeg` and `ffprobe` installed on the machine (`/opt/homebrew/bin` or `PATH`).

@@ -1,9 +1,18 @@
+mod fingerprint;
+mod providers;
+
+use providers::{
+    download_from_provider, fingerprint_video_file, search_all_providers,
+    test_provider_connection, DownloadSubtitleRequest, DownloadedSubtitlePayload,
+    ProviderCredentials, ProviderState, SubtitleSearchRequest, SubtitleSearchResponse,
+    VideoFingerprintResult,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,9 +376,40 @@ fn save_files_to_dir(
     Ok(target.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+fn fingerprint_video(path: String) -> Result<VideoFingerprintResult, String> {
+    fingerprint_video_file(&path)
+}
+
+#[tauri::command]
+async fn search_subtitles(
+    state: State<'_, ProviderState>,
+    request: SubtitleSearchRequest,
+) -> Result<SubtitleSearchResponse, String> {
+    search_all_providers(&state, request).await
+}
+
+#[tauri::command]
+async fn download_subtitle(
+    state: State<'_, ProviderState>,
+    request: DownloadSubtitleRequest,
+) -> Result<DownloadedSubtitlePayload, String> {
+    download_from_provider(&state, request).await
+}
+
+#[tauri::command]
+async fn test_provider_key(
+    state: State<'_, ProviderState>,
+    provider: String,
+    credentials: ProviderCredentials,
+) -> Result<String, String> {
+    test_provider_connection(&state, &provider, &credentials).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ProviderState::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -380,6 +420,10 @@ pub fn run() {
             clear_video_cache,
             save_files_to_dir,
             open_folder_in_file_manager,
+            fingerprint_video,
+            search_subtitles,
+            download_subtitle,
+            test_provider_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Caption Workbench");

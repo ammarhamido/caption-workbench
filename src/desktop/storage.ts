@@ -4,9 +4,19 @@ import { BaseDirectory, exists, mkdir, readFile, readTextFile, remove, writeFile
 export type DesktopTool = "convert" | "shift" | "clean" | "merge" | "encoding" | "preset";
 export type DesktopStatus = "done" | "partial" | "failed";
 
+export interface ProviderSettings {
+  opensubtitlesApiKey: string;
+  opensubtitlesUsername: string;
+  opensubtitlesPassword: string;
+  subdlApiKey: string;
+  subsourceApiKey: string;
+  tmdbToken: string;
+}
+
 export interface DesktopSettings {
   autoSaveDir: string | null;
   autoSaveAllTools: boolean;
+  providers: ProviderSettings;
 }
 
 export interface DesktopJobFile {
@@ -43,26 +53,48 @@ const SETTINGS_KEY = "cw-desktop-settings";
 const SETTINGS_FILE = "settings.json";
 const JOBS_FILE = "jobs.json";
 
+const DEFAULT_PROVIDERS: ProviderSettings = {
+  opensubtitlesApiKey: "",
+  opensubtitlesUsername: "",
+  opensubtitlesPassword: "",
+  subdlApiKey: "",
+  subsourceApiKey: "",
+  tmdbToken: "",
+};
+
 const DEFAULT_SETTINGS: DesktopSettings = {
   autoSaveDir: null,
   autoSaveAllTools: true,
+  providers: { ...DEFAULT_PROVIDERS },
 };
 
 let settingsCache: DesktopSettings = loadSettingsSync();
 let jobsCache: DesktopJob[] = [];
 let initialized = false;
 
+function normalizeSettings(parsed: Partial<DesktopSettings>): DesktopSettings {
+  const p = (parsed.providers ?? {}) as Partial<ProviderSettings>;
+  return {
+    autoSaveDir: typeof parsed.autoSaveDir === "string" && parsed.autoSaveDir ? parsed.autoSaveDir : null,
+    autoSaveAllTools: typeof parsed.autoSaveAllTools === "boolean" ? parsed.autoSaveAllTools : true,
+    providers: {
+      opensubtitlesApiKey: typeof p.opensubtitlesApiKey === "string" ? p.opensubtitlesApiKey : "",
+      opensubtitlesUsername: typeof p.opensubtitlesUsername === "string" ? p.opensubtitlesUsername : "",
+      opensubtitlesPassword: typeof p.opensubtitlesPassword === "string" ? p.opensubtitlesPassword : "",
+      subdlApiKey: typeof p.subdlApiKey === "string" ? p.subdlApiKey : "",
+      subsourceApiKey: typeof p.subsourceApiKey === "string" ? p.subsourceApiKey : "",
+      tmdbToken: typeof p.tmdbToken === "string" ? p.tmdbToken : "",
+    },
+  };
+}
+
 function loadSettingsSync(): DesktopSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<DesktopSettings>;
-    return {
-      autoSaveDir: typeof parsed.autoSaveDir === "string" && parsed.autoSaveDir ? parsed.autoSaveDir : null,
-      autoSaveAllTools: typeof parsed.autoSaveAllTools === "boolean" ? parsed.autoSaveAllTools : true,
-    };
+    if (!raw) return { ...DEFAULT_SETTINGS, providers: { ...DEFAULT_PROVIDERS } };
+    return normalizeSettings(JSON.parse(raw) as Partial<DesktopSettings>);
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, providers: { ...DEFAULT_PROVIDERS } };
   }
 }
 
@@ -78,11 +110,7 @@ export async function initDesktopStore(): Promise<void> {
     await ensureAppDataDir();
     if (await exists(SETTINGS_FILE, { baseDir: BaseDirectory.AppData })) {
       const raw = await readTextFile(SETTINGS_FILE, { baseDir: BaseDirectory.AppData });
-      const parsed = JSON.parse(raw) as Partial<DesktopSettings>;
-      settingsCache = {
-        autoSaveDir: typeof parsed.autoSaveDir === "string" && parsed.autoSaveDir ? parsed.autoSaveDir : null,
-        autoSaveAllTools: typeof parsed.autoSaveAllTools === "boolean" ? parsed.autoSaveAllTools : true,
-      };
+      settingsCache = normalizeSettings(JSON.parse(raw) as Partial<DesktopSettings>);
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(settingsCache));
     }
     if (await exists(JOBS_FILE, { baseDir: BaseDirectory.AppData })) {

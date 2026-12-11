@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { DesktopShell, type DesktopRoute } from "./components/DesktopShell";
+import { FetchPage, type SyncHandoff } from "./pages/FetchPage";
 import { HomePage } from "./pages/HomePage";
 import { JobDetailPage, JobsPage } from "./pages/JobsPages";
 import { PresetPage } from "./pages/PresetPage";
@@ -13,6 +14,7 @@ function readHashRoute(): DesktopRoute {
   const raw = window.location.hash.replace(/^#/, "");
   if (!raw || raw === "/") return "/";
   if (
+    raw === "/fetch" ||
     raw === "/preset" ||
     raw === "/sync" ||
     raw === "/convert" ||
@@ -31,6 +33,7 @@ function readHashRoute(): DesktopRoute {
 export function App() {
   const [ready, setReady] = useState(false);
   const [route, setRoute] = useState<DesktopRoute>(() => readHashRoute());
+  const [syncHandoff, setSyncHandoff] = useState<SyncHandoff | null>(null);
 
   useEffect(() => {
     void initDesktopStore().then(() => setReady(true));
@@ -44,13 +47,27 @@ export function App() {
     setRoute(to);
   }
 
+  function openInSync(handoff: SyncHandoff) {
+    setSyncHandoff(handoff);
+    navigate("/sync");
+  }
+
   function renderPage() {
     if (!ready) {
       return <div className="py-12 text-center text-sm text-muted-foreground">Loading…</div>;
     }
     if (route === "/") return <HomePage onNavigate={navigate} />;
+    if (route === "/fetch") return <FetchPage onNavigate={navigate} onOpenInSync={openInSync} />;
     if (route === "/preset") return <PresetPage onNavigate={navigate} />;
-    if (route === "/sync") return <SyncPage onNavigate={navigate} />;
+    if (route === "/sync") {
+      return (
+        <SyncPage
+          onNavigate={navigate}
+          handoff={syncHandoff}
+          onConsumeHandoff={() => setSyncHandoff(null)}
+        />
+      );
+    }
     if (route === "/convert") return <ConvertPage onNavigate={navigate} />;
     if (route === "/clean") return <CleanPage onNavigate={navigate} />;
     if (route === "/merge") return <MergePage onNavigate={navigate} />;

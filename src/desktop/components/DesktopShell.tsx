@@ -4,6 +4,7 @@ import { SegmentedToggle } from "@/client/components/SegmentedToggle";
 
 export type DesktopRoute =
   | "/"
+  | "/fetch"
   | "/preset"
   | "/sync"
   | "/convert"
@@ -71,6 +72,7 @@ function DesktopThemeToggle() {
 
 const NAV_ITEMS: { to: DesktopRoute; label: string }[] = [
   { to: "/", label: "Tools" },
+  { to: "/fetch", label: "Fetch" },
   { to: "/preset", label: "Preset" },
   { to: "/sync", label: "Sync & 4K" },
   { to: "/jobs", label: "Jobs" },
