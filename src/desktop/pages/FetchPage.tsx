@@ -18,7 +18,7 @@ import { DesktopBackLink, DesktopPage as Page, type DesktopRoute } from "../comp
 import { OptionsCard } from "../components/DesktopToolForm";
 import { SUPPORTED_LANGUAGES, languageLabel, type SubtitleLanguageCode } from "../languages";
 import { runDesktopTool } from "../runner";
-import { getSettings, saveSettings } from "../storage";
+import { getDesktopJob, getSettings, saveSettings } from "../storage";
 
 export interface SyncHandoff {
   videoPath: string | null;
@@ -101,6 +101,12 @@ function extOf(name: string): string {
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
+function ensureSubtitleFilename(name: string): string {
+  const clean = name.replace(/\.zip$/i, "").trim() || "subtitle";
+  const rawExt = extOf(clean);
+  return SUBTITLE_EXTS.has(rawExt) ? clean : `${clean}.srt`;
+}
+
 function extractBestSubtitle(
   payload: DownloadedSubtitlePayload,
   season: number | null,
@@ -109,7 +115,7 @@ function extractBestSubtitle(
   const rawBytes = new Uint8Array(payload.bytes);
   if (!payload.isZip) {
     return {
-      name: payload.name.endsWith(".zip") ? `${baseName(payload.name)}.srt` : payload.name,
+      name: ensureSubtitleFilename(payload.name),
       bytes: rawBytes,
     };
   }
@@ -358,12 +364,13 @@ export function FetchPage({
 
       const videoStem = videoPath ? baseName(fileNameFromPath(videoPath)) : null;
       const toFile = (entry: (typeof downloaded)[number], idx: number) => {
-        const ext = extOf(entry.sub.name) || "srt";
+        const rawExt = extOf(entry.sub.name);
+        const ext = SUBTITLE_EXTS.has(rawExt) ? rawExt : "srt";
         const fileName = videoStem
           ? idx === 0
             ? `${videoStem}.${ext}`
             : `${videoStem}.${entry.lang}.${ext}`
-          : entry.sub.name;
+          : ensureSubtitleFilename(entry.sub.name);
         return new File([new Uint8Array(entry.sub.bytes)], fileName, { type: "text/plain" });
       };
 
@@ -376,11 +383,16 @@ export function FetchPage({
         { base: [baseFile], merge: [mergeFile], extras: extraFiles },
         { thresholdMs: 1000, joinLines: false },
       );
-      toast.success(
-        extraFiles.length > 0
-          ? `Downloaded ${downloaded.length} languages, converted to UTF-8, and merged into srt- folder.`
-          : "Downloaded, converted to UTF-8, and merged with Yellow preset.",
-      );
+      const savedJob = getDesktopJob(jobId);
+      if (savedJob?.status === "failed") {
+        toast.error("Some subtitle files could not be processed. Check details below.");
+      } else {
+        toast.success(
+          extraFiles.length > 0
+            ? `Downloaded ${downloaded.length} languages, converted to UTF-8, and merged into srt- folder.`
+            : "Downloaded, converted to UTF-8, and merged with Yellow preset.",
+        );
+      }
       onNavigate(`/jobs/${jobId}`);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Download & Preset failed.");
@@ -402,9 +414,11 @@ export function FetchPage({
         ]);
         const baseText = readText(baseSub.bytes).text;
         const mergeText = readText(mergeSub.bytes).text;
+        const baseExt = SUBTITLE_EXTS.has(extOf(baseSub.name)) ? extOf(baseSub.name) : "srt";
+        const mergeExt = SUBTITLE_EXTS.has(extOf(mergeSub.name)) ? extOf(mergeSub.name) : "srt";
         const merged = mergePreset(
-          { name: `${videoStem}.${extOf(baseSub.name) || "srt"}`, text: baseText },
-          { name: `${videoStem}.${mergeLang}.${extOf(mergeSub.name) || "srt"}`, text: mergeText },
+          { name: `${videoStem}.${baseExt}`, text: baseText },
+          { name: `${videoStem}.${mergeLang}.${mergeExt}`, text: mergeText },
         );
         onOpenInSync({
           videoPath,

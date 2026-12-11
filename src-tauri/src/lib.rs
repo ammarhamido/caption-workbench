@@ -1,5 +1,6 @@
 mod fingerprint;
 mod providers;
+mod video_server;
 
 use providers::{
     download_from_provider, fingerprint_video_file, search_all_providers,
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager, State};
+use video_server::VideoStreamState;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +28,7 @@ struct FfmpegStatus {
 #[serde(rename_all = "camelCase")]
 struct VideoPreviewInfo {
     preview_path: String,
+    stream_url: String,
     mode: String,
     video_codec: String,
     audio_codec: String,
@@ -181,7 +184,12 @@ fn check_ffmpeg() -> FfmpegStatus {
 }
 
 #[tauri::command]
-async fn prepare_video_preview(app: AppHandle, path: String) -> Result<VideoPreviewInfo, String> {
+async fn prepare_video_preview(
+    app: AppHandle,
+    stream_state: State<'_, VideoStreamState>,
+    path: String,
+) -> Result<VideoPreviewInfo, String> {
+    let stream_mgr = stream_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let src = PathBuf::from(&path);
         if !src.is_file() {
@@ -214,9 +222,13 @@ async fn prepare_video_preview(app: AppHandle, path: String) -> Result<VideoPrev
             );
         let hevc_needs_tag = probe.video_codec == "hevc" && probe.video_tag == "hev1";
 
+        let key = fnv1a_hash(&format!("{path}|{}|{modified_secs}", meta.len()));
+
         if container_ok && audio_ok && !hevc_needs_tag {
+            let stream_url = stream_mgr.register(format!("{key}.{ext}"), src);
             return Ok(VideoPreviewInfo {
                 preview_path: path,
+                stream_url,
                 mode: "direct".to_string(),
                 video_codec: probe.video_codec,
                 audio_codec: probe.audio_codec,
@@ -227,11 +239,13 @@ async fn prepare_video_preview(app: AppHandle, path: String) -> Result<VideoPrev
         }
 
         let cache_dir = video_cache_dir(&app)?;
-        let key = fnv1a_hash(&format!("{path}|{}|{modified_secs}", meta.len()));
         let cached = cache_dir.join(format!("{key}.mp4"));
         if cached.is_file() {
+            let preview_path = cached.to_string_lossy().into_owned();
+            let stream_url = stream_mgr.register(format!("{key}.mp4"), cached);
             return Ok(VideoPreviewInfo {
-                preview_path: cached.to_string_lossy().into_owned(),
+                preview_path,
+                stream_url,
                 mode: "cached-remux".to_string(),
                 video_codec: probe.video_codec,
                 audio_codec: probe.audio_codec,
@@ -277,8 +291,12 @@ async fn prepare_video_preview(app: AppHandle, path: String) -> Result<VideoPrev
 
         fs::rename(&tmp, &cached).map_err(|e| format!("Failed to finalize preview cache: {e}"))?;
 
+        let preview_path = cached.to_string_lossy().into_owned();
+        let stream_url = stream_mgr.register(format!("{key}.mp4"), cached);
+
         Ok(VideoPreviewInfo {
-            preview_path: cached.to_string_lossy().into_owned(),
+            preview_path,
+            stream_url,
             mode: "remuxed".to_string(),
             video_codec: probe.video_codec,
             audio_codec: probe.audio_codec,
@@ -410,6 +428,7 @@ async fn test_provider_key(
 pub fn run() {
     tauri::Builder::default()
         .manage(ProviderState::new())
+        .manage(VideoStreamState::start())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())

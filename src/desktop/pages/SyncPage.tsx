@@ -26,6 +26,7 @@ import type { SyncHandoff } from "./FetchPage";
 
 interface VideoPreviewInfo {
   previewPath: string;
+  streamUrl: string;
   mode: string;
   videoCodec: string;
   audioCodec: string;
@@ -288,7 +289,7 @@ function VideoSyncWorkspace({
     try {
       const info = await invoke<VideoPreviewInfo>("prepare_video_preview", { path: selected });
       setVideoInfo(info);
-      setVideoSrc(convertFileSrc(info.previewPath));
+      setVideoSrc(info.streamUrl || convertFileSrc(info.previewPath));
       setVideoTimeMs(0);
       setPlaying(false);
     } catch (cause) {
@@ -476,6 +477,14 @@ function VideoSyncWorkspace({
               controls
               playsInline
               preload="metadata"
+              onError={(e) => {
+                const mediaErr = e.currentTarget.error;
+                setVideoError(
+                  mediaErr
+                    ? `Video playback error (code ${mediaErr.code}): ${mediaErr.message || "Unsupported stream."}`
+                    : "Video playback error.",
+                );
+              }}
               className="aspect-video max-h-[460px] w-full bg-black object-contain"
             />
           ) : (
