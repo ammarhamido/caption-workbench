@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSubtitles } from "./parse";
-import { clean, convert, merge, shift } from "./tools";
+import { clean, convert, merge, mergePreset, shift } from "./tools";
 import { decode, detectEncoding } from "./encoding";
 
 const SRT = `1
@@ -98,6 +98,35 @@ describe("encoding", () => {
     expect(decode(cp1251, "windows-1251").startsWith("Привет")).toBe(true);
     const wide = new Uint8Array([0x48, 0, 0x69, 0, 0x0a, 0]);
     expect(detectEncoding(wide)).toBe("utf-16le");
+  });
+
+  it("detects and decodes Arabic Windows-1256", () => {
+    // "مرحبا بكم في هذا الفيلم العربي" in Windows-1256
+    const cp1256 = new Uint8Array([
+      0xe3, 0xd1, 0xcd, 0xc8, 0xc7, 0x20, 0xc8, 0xdf, 0xe3, 0x20,
+      0xdd, 0xed, 0x20, 0xe5, 0xd0, 0xc7, 0x20, 0xc7, 0xe1, 0xdd,
+      0xed, 0xe1, 0xe3, 0x20, 0xc7, 0xe1, 0xda, 0xd1, 0xc8, 0xed,
+    ]);
+    expect(detectEncoding(cp1256)).toBe("windows-1256");
+    expect(decode(cp1256, "windows-1256")).toBe("مرحبا بكم في هذا الفيلم العربي");
+  });
+});
+
+describe("mergePreset", () => {
+  it("converts both files to SRT, merges nearest cue in yellow at bottom, and sets srt-<base> folder", () => {
+    const baseVtt = "WEBVTT\n\n00:01.000 --> 00:03.000\nGood morning.\n";
+    const otherSrt = "1\n00:00:01,200 --> 00:00:03,100\nصباح الخير.\n";
+    const out = mergePreset(
+      { name: "episode1.en.vtt", text: baseVtt },
+      { name: "episode1.ar.srt", text: otherSrt },
+    );
+    expect(out.folderName).toBe("srt-episode1.en");
+    expect(out.baseSrt.name).toBe("episode1.en.srt");
+    expect(out.mergeSrt.name).toBe("episode1.ar.srt");
+    expect(out.merged.name).toBe("episode1.en.merged.srt");
+    expect(out.baseSrt.text).toContain("00:00:01,000 --> 00:00:03,000\nGood morning.");
+    expect(out.merged.text).toContain('Good morning.\n<font color="#ffff00">صباح الخير.</font>');
+    expect(out.merged.text).not.toContain("{\\an8}");
   });
 });
 

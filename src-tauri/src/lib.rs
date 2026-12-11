@@ -1,0 +1,386 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::UNIX_EPOCH;
+use tauri::{AppHandle, Manager};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FfmpegStatus {
+    available: bool,
+    ffmpeg_path: Option<String>,
+    ffprobe_path: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoPreviewInfo {
+    preview_path: String,
+    mode: String,
+    video_codec: String,
+    audio_codec: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheStats {
+    file_count: usize,
+    total_bytes: u64,
+    cache_dir: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveFileItem {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+fn find_binary(name: &str) -> Option<PathBuf> {
+    let candidates = [
+        format!("/opt/homebrew/bin/{name}"),
+        format!("/usr/local/bin/{name}"),
+        format!("/usr/bin/{name}"),
+    ];
+    for candidate in candidates {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(path_env) = std::env::var("PATH") {
+        let exe_name = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_string()
+        };
+        for dir in std::env::split_paths(&path_env) {
+            let full = dir.join(&exe_name);
+            if full.is_file() {
+                return Some(full);
+            }
+        }
+    }
+    None
+}
+
+fn fnv1a_hash(input: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in input.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn video_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Cannot resolve app cache dir: {e}"))?;
+    let dir = base.join("video-cache");
+    fs::create_dir_all(&dir).map_err(|e| format!("Cannot create video cache dir: {e}"))?;
+    Ok(dir)
+}
+
+#[derive(Default)]
+struct ProbeResult {
+    video_codec: String,
+    video_tag: String,
+    audio_codec: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u64>,
+}
+
+fn probe_video(ffprobe: &Path, path: &Path) -> ProbeResult {
+    let output = Command::new(ffprobe)
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+        ])
+        .arg(path)
+        .output();
+
+    let Ok(out) = output else {
+        return ProbeResult::default();
+    };
+    if !out.status.success() {
+        return ProbeResult::default();
+    }
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return ProbeResult::default();
+    };
+
+    let mut result = ProbeResult::default();
+    if let Some(streams) = json.get("streams").and_then(|v| v.as_array()) {
+        for s in streams {
+            let kind = s.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
+            if kind == "video" && result.video_codec.is_empty() {
+                result.video_codec = s
+                    .get("codec_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                result.video_tag = s
+                    .get("codec_tag_string")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                result.width = s.get("width").and_then(|v| v.as_u64()).map(|n| n as u32);
+                result.height = s.get("height").and_then(|v| v.as_u64()).map(|n| n as u32);
+            } else if kind == "audio" && result.audio_codec.is_empty() {
+                result.audio_codec = s
+                    .get("codec_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+            }
+        }
+    }
+    if let Some(dur_str) = json
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|v| v.as_str())
+    {
+        if let Ok(sec) = dur_str.parse::<f64>() {
+            if sec.is_finite() && sec > 0.0 {
+                result.duration_ms = Some((sec * 1000.0).round() as u64);
+            }
+        }
+    }
+    result
+}
+
+#[tauri::command]
+fn check_ffmpeg() -> FfmpegStatus {
+    let ffmpeg = find_binary("ffmpeg");
+    let ffprobe = find_binary("ffprobe");
+    FfmpegStatus {
+        available: ffmpeg.is_some(),
+        ffmpeg_path: ffmpeg.map(|p| p.to_string_lossy().into_owned()),
+        ffprobe_path: ffprobe.map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+#[tauri::command]
+async fn prepare_video_preview(app: AppHandle, path: String) -> Result<VideoPreviewInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(&path);
+        if !src.is_file() {
+            return Err("Video file does not exist.".to_string());
+        }
+        let meta = fs::metadata(&src).map_err(|e| format!("Cannot read video metadata: {e}"))?;
+        let modified_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+
+        let probe = match find_binary("ffprobe") {
+            Some(ffprobe) => probe_video(&ffprobe, &src),
+            None => ProbeResult::default(),
+        };
+
+        let container_ok = matches!(ext.as_str(), "mp4" | "mov" | "m4v" | "webm");
+        let audio_ok = probe.audio_codec.is_empty()
+            || matches!(
+                probe.audio_codec.as_str(),
+                "aac" | "mp3" | "opus" | "vorbis" | "flac" | "alac" | "pcm_s16le" | "pcm_s24le"
+            );
+        let hevc_needs_tag = probe.video_codec == "hevc" && probe.video_tag == "hev1";
+
+        if container_ok && audio_ok && !hevc_needs_tag {
+            return Ok(VideoPreviewInfo {
+                preview_path: path,
+                mode: "direct".to_string(),
+                video_codec: probe.video_codec,
+                audio_codec: probe.audio_codec,
+                width: probe.width,
+                height: probe.height,
+                duration_ms: probe.duration_ms,
+            });
+        }
+
+        let cache_dir = video_cache_dir(&app)?;
+        let key = fnv1a_hash(&format!("{path}|{}|{modified_secs}", meta.len()));
+        let cached = cache_dir.join(format!("{key}.mp4"));
+        if cached.is_file() {
+            return Ok(VideoPreviewInfo {
+                preview_path: cached.to_string_lossy().into_owned(),
+                mode: "cached-remux".to_string(),
+                video_codec: probe.video_codec,
+                audio_codec: probe.audio_codec,
+                width: probe.width,
+                height: probe.height,
+                duration_ms: probe.duration_ms,
+            });
+        }
+
+        let ffmpeg = find_binary("ffmpeg").ok_or_else(|| {
+            "ffmpeg is required to preview MKV or AC3/DTS audio without re-encoding. Install it via: brew install ffmpeg"
+                .to_string()
+        })?;
+
+        let tmp = cache_dir.join(format!("{key}.tmp.mp4"));
+        let mut cmd = Command::new(&ffmpeg);
+        cmd.args(["-y", "-v", "error", "-i"])
+            .arg(&src)
+            .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
+
+        // Copy the 4K video stream bit-for-bit (no heavy re-encoding!).
+        cmd.args(["-c:v", "copy"]);
+        if probe.video_codec == "hevc" {
+            cmd.args(["-tag:v", "hvc1"]);
+        }
+
+        if matches!(probe.audio_codec.as_str(), "aac" | "mp3" | "alac") {
+            cmd.args(["-c:a", "copy"]);
+        } else if !probe.audio_codec.is_empty() {
+            cmd.args(["-c:a", "aac", "-b:a", "192k", "-ac", "2"]);
+        }
+
+        cmd.args(["-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to start ffmpeg: {e}"))?;
+        if !out.status.success() {
+            let _ = fs::remove_file(&tmp);
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("ffmpeg could not prepare MKV stream: {err}"));
+        }
+
+        fs::rename(&tmp, &cached).map_err(|e| format!("Failed to finalize preview cache: {e}"))?;
+
+        Ok(VideoPreviewInfo {
+            preview_path: cached.to_string_lossy().into_owned(),
+            mode: "remuxed".to_string(),
+            video_codec: probe.video_codec,
+            audio_codec: probe.audio_codec,
+            width: probe.width,
+            height: probe.height,
+            duration_ms: probe.duration_ms,
+        })
+    })
+    .await
+    .map_err(|e| format!("Background task error: {e}"))?
+}
+
+#[tauri::command]
+fn get_video_cache_stats(app: AppHandle) -> Result<CacheStats, String> {
+    let dir = video_cache_dir(&app)?;
+    let mut file_count = 0usize;
+    let mut total_bytes = 0u64;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() {
+                    file_count += 1;
+                    total_bytes += meta.len();
+                }
+            }
+        }
+    }
+    Ok(CacheStats {
+        file_count,
+        total_bytes,
+        cache_dir: dir.to_string_lossy().into_owned(),
+    })
+}
+
+#[tauri::command]
+fn clear_video_cache(app: AppHandle) -> Result<usize, String> {
+    let dir = video_cache_dir(&app)?;
+    let mut removed = 0usize;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && fs::remove_file(path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+fn open_folder_in_file_manager(path: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() {
+        return Err(format!("Folder does not exist: {path}"));
+    }
+    #[cfg(target_os = "macos")]
+    let status = Command::new("open").arg(&target).status();
+    #[cfg(target_os = "windows")]
+    let status = Command::new("explorer").arg(&target).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = Command::new("xdg-open").arg(&target).status();
+
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("Could not open folder (exit code {s}).")),
+        Err(e) => Err(format!("Failed to launch file manager: {e}")),
+    }
+}
+
+#[tauri::command]
+fn save_files_to_dir(
+    base_dir: String,
+    folder_name: Option<String>,
+    files: Vec<SaveFileItem>,
+) -> Result<String, String> {
+    let mut target = PathBuf::from(&base_dir);
+    if let Some(sub) = folder_name {
+        let clean_sub: String = sub
+            .chars()
+            .map(|c| if c == '/' || c == '\\' || c == ':' { '_' } else { c })
+            .collect();
+        if !clean_sub.trim().is_empty() {
+            target = target.join(clean_sub.trim());
+        }
+    }
+    fs::create_dir_all(&target).map_err(|e| format!("Cannot create folder: {e}"))?;
+    for file in files {
+        let safe_name = Path::new(&file.name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("Invalid filename: {}", file.name))?;
+        let dest = target.join(safe_name);
+        fs::write(&dest, &file.bytes).map_err(|e| format!("Cannot write {safe_name}: {e}"))?;
+    }
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            check_ffmpeg,
+            prepare_video_preview,
+            get_video_cache_stats,
+            clear_video_cache,
+            save_files_to_dir,
+            open_folder_in_file_manager,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Caption Workbench");
+}

@@ -4,6 +4,7 @@ export const TOOL_LABELS = {
   clean: "Clean",
   merge: "Merge",
   encoding: "UTF-8",
+  preset: "UTF-8 + Merge",
 } as const;
 
 export const STATUS_LABELS = {

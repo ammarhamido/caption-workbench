@@ -1,5 +1,5 @@
 // Runs a tool over an uploaded batch and saves the result as a job.
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import { z } from "zod";
 import { SubtitleError } from "./subtitles/cue";
 import { ENCODINGS, readText, type Encoding } from "./subtitles/encoding";
@@ -7,9 +7,11 @@ import {
   CLEAN_OPTIONS,
   PALETTE,
   type Output,
+  baseName,
   clean,
   convert,
   merge,
+  presetFolderName,
   shift,
   shiftRanges,
 } from "./subtitles/tools";
@@ -72,6 +74,12 @@ export const toolOptions = {
       .strict(),
   ]),
   encoding: z.object({ encoding: z.enum(["auto", ...ENCODINGS]) }).strict(),
+  preset: z
+    .object({
+      thresholdMs: z.number().int().min(0).max(60_000).default(1000),
+      joinLines: z.boolean().default(false),
+    })
+    .strict(),
 } satisfies Record<Tool, z.ZodType>;
 
 interface Upload {
@@ -136,15 +144,22 @@ function messageOf(error: unknown): string {
   return error instanceof SubtitleError ? error.message : "This file couldn't be read.";
 }
 
+interface SavedOutput {
+  name: string;
+  text?: string;
+  bytes?: Uint8Array;
+}
+
 /** Names made unique within one job: "a.srt", "a (2).srt". */
-function unique(outputs: Output[]): Output[] {
+function unique<T extends SavedOutput>(outputs: T[]): T[] {
   const seen = new Map<string, number>();
   return outputs.map((output) => {
     const count = (seen.get(output.name) ?? 0) + 1;
     seen.set(output.name, count);
     if (count === 1) return output;
     const dot = output.name.lastIndexOf(".");
-    return { ...output, name: `${output.name.slice(0, dot)} (${count})${output.name.slice(dot)}` };
+    const nextName = dot > 0 ? `${output.name.slice(0, dot)} (${count})${output.name.slice(dot)}` : `${output.name} (${count})`;
+    return { ...output, name: nextName };
   });
 }
 
@@ -154,7 +169,7 @@ const utf8 = new TextEncoder();
 
 /** Runs `tool` over the form's files and saves the job; returns its id. */
 export async function runTool(ownerId: string, form: FormData): Promise<string> {
-  const tool = z.enum(["convert", "shift", "clean", "merge", "encoding"]).parse(form.get("tool"));
+  const tool = z.enum(["convert", "shift", "clean", "merge", "encoding", "preset"]).parse(form.get("tool"));
   let rawOptions: unknown;
   try {
     rawOptions = JSON.parse(String(form.get("options") ?? "{}"));
@@ -166,6 +181,7 @@ export async function runTool(ownerId: string, form: FormData): Promise<string> 
   const options = parsed.data;
 
   if (tool === "merge") return runMerge(ownerId, form, options as z.infer<typeof toolOptions.merge>);
+  if (tool === "preset") return runPreset(ownerId, form, options as z.infer<typeof toolOptions.preset>);
 
   const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size >= 0 && f.name !== "");
   if (files.length === 0) throw new SubtitleError("Add at least one file.");
@@ -203,9 +219,7 @@ export async function runTool(ownerId: string, form: FormData): Promise<string> 
   return save(ownerId, tool, options, inputs, outputs);
 }
 
-async function runMerge(ownerId: string, form: FormData, options: z.infer<typeof toolOptions.merge>) {
-  if (options.mode === "glue" && parseClock(options.videoLength) === null)
-    throw new SubtitleError("Enter the first part's length like 00:45:00.");
+async function expandPair(form: FormData) {
   const base = form.get("base");
   const other = form.get("merge");
   if (!(base instanceof File) || !(other instanceof File) || !base.name || !other.name)
@@ -219,6 +233,13 @@ async function runMerge(ownerId: string, form: FormData, options: z.infer<typeof
     error: u.error ?? null,
   }));
   if (uploads.length !== 2) throw new SubtitleError("Merge takes one base file and one file to merge.");
+  return { uploads, inputs };
+}
+
+async function runMerge(ownerId: string, form: FormData, options: z.infer<typeof toolOptions.merge>) {
+  if (options.mode === "glue" && parseClock(options.videoLength) === null)
+    throw new SubtitleError("Enter the first part's length like 00:45:00.");
+  const { uploads, inputs } = await expandPair(form);
   const texts = uploads.map((u, i) => {
     if (u.error) return null;
     try {
@@ -230,7 +251,7 @@ async function runMerge(ownerId: string, form: FormData, options: z.infer<typeof
       return null;
     }
   });
-  const outputs: Output[] = [];
+  const outputs: SavedOutput[] = [];
   if (texts[0] !== null && texts[1] !== null) {
     try {
       outputs.push(merge({ name: uploads[0]!.name, text: texts[0]! }, { name: uploads[1]!.name, text: texts[1]! }, options));
@@ -252,7 +273,60 @@ async function runMerge(ownerId: string, form: FormData, options: z.infer<typeof
   return save(ownerId, "merge", options, inputs, outputs);
 }
 
-async function save(ownerId: string, tool: Tool, options: unknown, inputs: FileRecord[], outputs: Output[]) {
+async function runPreset(ownerId: string, form: FormData, options: z.infer<typeof toolOptions.preset>) {
+  const { uploads, inputs } = await expandPair(form);
+  const converted = uploads.map((u, i) => {
+    if (u.error) return null;
+    try {
+      const { text, encoding } = readText(u.bytes);
+      inputs[i]!.encoding = encoding;
+      return convert(u.name, text, { format: "srt", keepTop: true });
+    } catch (error) {
+      inputs[i]!.error = messageOf(error);
+      return null;
+    }
+  });
+  const folderName = presetFolderName(uploads[0]!.name);
+  const outputs: SavedOutput[] = [];
+  if (converted[0] !== null && converted[1] !== null) {
+    const baseOut = converted[0]!;
+    const mergeOut =
+      converted[1]!.name === baseOut.name
+        ? { ...converted[1]!, name: `${baseName(converted[1]!.name)} (2).srt` }
+        : converted[1]!;
+    const mergedOut = merge(baseOut, mergeOut, {
+      mode: "nearest",
+      thresholdMs: options.thresholdMs,
+      joinLines: options.joinLines,
+      baseColor: "none",
+      mergeColor: "yellow",
+      mergeOnTop: false,
+    });
+    const zipBytes = zipSync({
+      [`${folderName}/${mergedOut.name}`]: utf8.encode(mergedOut.text),
+      [`${folderName}/${baseOut.name}`]: utf8.encode(baseOut.text),
+      [`${folderName}/${mergeOut.name}`]: utf8.encode(mergeOut.text),
+    });
+    outputs.push(mergedOut, baseOut, mergeOut, { name: `${folderName}.zip`, bytes: zipBytes });
+  }
+  return save(
+    ownerId,
+    "preset",
+    {
+      mode: "nearest",
+      thresholdMs: options.thresholdMs,
+      joinLines: options.joinLines,
+      baseColor: "none",
+      mergeColor: "yellow",
+      mergeOnTop: false,
+      folderName,
+    },
+    inputs,
+    outputs,
+  );
+}
+
+async function save(ownerId: string, tool: Tool, options: unknown, inputs: FileRecord[], outputs: SavedOutput[]) {
   const named = unique(outputs);
   const failed = inputs.some((i) => i.error);
   return saveJob({
@@ -263,7 +337,7 @@ async function save(ownerId: string, tool: Tool, options: unknown, inputs: FileR
     files: [
       ...inputs,
       ...named.map((o): FileRecord => {
-        const bytes = utf8.encode(o.text);
+        const bytes = o.bytes ?? utf8.encode(o.text ?? "");
         return { role: "output", name: o.name, bytes, size: bytes.length };
       }),
     ],

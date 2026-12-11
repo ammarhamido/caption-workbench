@@ -11,6 +11,7 @@ export const ENCODINGS = [
   "iso-8859-2",
   "windows-1251",
   "iso-8859-5",
+  "windows-1256",
 ] as const;
 
 export type Encoding = (typeof ENCODINGS)[number];
@@ -49,17 +50,43 @@ export function detectEncoding(bytes: Uint8Array): Encoding {
 function guessCodePage(bytes: Uint8Array): Encoding {
   let high = 0;
   let c1 = 0;
-  let cyrillicLetters = 0;
+  let highLetters = 0;
+  let arabicCore = 0;
+  let cyrillicDistinct = 0;
   for (const byte of bytes) {
     if (byte < 0x80) continue;
     high++;
     if (byte < 0xa0) c1++;
-    if (byte >= 0xc0) cyrillicLetters++;
+    if (byte >= 0xc0) highLetters++;
+    if (
+      (byte >= 0xc1 && byte <= 0xd6) ||
+      (byte >= 0xd8 && byte <= 0xdf) ||
+      byte === 0xe1 ||
+      (byte >= 0xe3 && byte <= 0xe6) ||
+      byte === 0xec ||
+      byte === 0xed ||
+      byte === 0xa1 ||
+      byte === 0xba ||
+      byte === 0xbf
+    ) {
+      arabicCore++;
+    } else if (
+      byte === 0xc0 ||
+      byte === 0xd7 ||
+      byte === 0xe0 ||
+      byte === 0xe2 ||
+      (byte >= 0xe7 && byte <= 0xeb) ||
+      (byte >= 0xee && byte <= 0xff)
+    ) {
+      cyrillicDistinct++;
+    }
   }
-  // Text where nearly every letter is high is Cyrillic, not Western.
+  // Text where nearly every letter is high is Arabic or Cyrillic, not Western.
   let asciiLetters = 0;
   for (const byte of bytes) if ((byte | 0x20) >= 0x61 && (byte | 0x20) <= 0x7a) asciiLetters++;
-  if (high > 20 && cyrillicLetters > asciiLetters) return "windows-1251";
+  if (high > 10 && highLetters > asciiLetters) {
+    return arabicCore > cyrillicDistinct * 2 ? "windows-1256" : "windows-1251";
+  }
   if (c1 > 0) return "windows-1252";
   return "iso-8859-1";
 }
@@ -87,6 +114,9 @@ const TABLES: Partial<Record<Encoding, string>> = {
     "\u00a0\u0104\u02d8\u0141\u00a4\u013d\u015a\u00a7\u00a8\u0160\u015e\u0164\u0179\u00ad\u017d\u017b\u00b0\u0105\u02db\u0142\u00b4\u013e\u015b\u02c7\u00b8\u0161\u015f\u0165\u017a\u02dd\u017e\u017c\u0154\u00c1\u00c2\u0102\u00c4\u0139\u0106\u00c7\u010c\u00c9\u0118\u00cb\u011a\u00cd\u00ce\u010e\u0110\u0143\u0147\u00d3\u00d4\u0150\u00d6\u00d7\u0158\u016e\u00da\u0170\u00dc\u00dd\u0162\u00df\u0155\u00e1\u00e2\u0103\u00e4\u013a\u0107\u00e7\u010d\u00e9\u0119\u00eb\u011b\u00ed\u00ee\u010f\u0111\u0144\u0148\u00f3\u00f4\u0151\u00f6\u00f7\u0159\u016f\u00fa\u0171\u00fc\u00fd\u0163\u02d9",
   "iso-8859-5": range(0x80, 0xa0) + " " + range(0x401, 0x40d) + "­" + range(0x40e, 0x450) +
     "№" + range(0x451, 0x45d) + "§ўџ",
+  "windows-1256":
+    "€پ‚ƒ„…†‡ˆ‰ٹ‹Œچژڈگ‘’“”•–—ک™ڑ›œ‌‍ں\u00a0،¢£¤¥¦§¨©ھ«¬\u00ad®¯°±²³´µ¶·¸¹؛»¼½¾؟" +
+    "ہءآأؤإئابةتثجحخدذرزسشصض×طظعغـفقكàلâمنهوçèéêëىيîïًٌٍَôُِ÷ّùْûü\u200e\u200fے",
 };
 
 function range(from: number, to: number): string {

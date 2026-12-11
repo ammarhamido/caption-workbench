@@ -6,6 +6,7 @@ const TYPES: Record<string, string> = {
   srt: "application/x-subrip; charset=utf-8",
   vtt: "text/vtt; charset=utf-8",
   txt: "text/plain; charset=utf-8",
+  zip: "application/zip",
 };
 
 // A download of one of the member's own files. Admins get no other

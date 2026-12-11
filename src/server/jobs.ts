@@ -122,14 +122,14 @@ export async function getJob(ownerId: string, jobId: string): Promise<JobDetail 
   };
 }
 
-/** The start of a job's first output, for a preview. */
+/** The start of a job's first text output, for a preview. */
 export async function previewJob(ownerId: string, jobId: string): Promise<{ name: string; text: string } | null> {
-  const [file] = await db
+  const files = await db
     .select()
     .from(jobFiles)
     .where(and(eq(jobFiles.jobId, jobId), eq(jobFiles.ownerId, ownerId), eq(jobFiles.role, "output")))
-    .orderBy(jobFiles.position)
-    .limit(1);
+    .orderBy(jobFiles.position);
+  const file = files.find((f) => f.r2Key && !f.name.toLowerCase().endsWith(".zip"));
   if (!file?.r2Key) return null;
   const object = await env.files.get(file.r2Key, { range: { offset: 0, length: 4096 } });
   if (!object) return null;

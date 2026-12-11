@@ -305,3 +305,47 @@ export function merge(
     text: writeSrt(tidy(result), { keepTop: true }),
   };
 }
+
+// ---------- Preset ----------
+
+export interface PresetOptions {
+  thresholdMs?: number;
+  joinLines?: boolean;
+}
+
+export function presetFolderName(baseFileName: string): string {
+  const stem = baseName(baseFileName).replace(/[\\/]/g, "_").trim() || "subtitles";
+  return `srt-${stem}`;
+}
+
+export function mergePreset(
+  base: { name: string; text: string },
+  other: { name: string; text: string },
+  options: PresetOptions = {},
+): {
+  folderName: string;
+  baseSrt: Output;
+  mergeSrt: Output;
+  merged: Output;
+} {
+  const baseSrt = convert(base.name, base.text, { format: "srt", keepTop: true });
+  const rawMergeSrt = convert(other.name, other.text, { format: "srt", keepTop: true });
+  const mergeSrt =
+    rawMergeSrt.name === baseSrt.name
+      ? { ...rawMergeSrt, name: `${baseName(rawMergeSrt.name)} (2).srt` }
+      : rawMergeSrt;
+  const merged = merge(baseSrt, mergeSrt, {
+    mode: "nearest",
+    thresholdMs: options.thresholdMs ?? 1000,
+    joinLines: options.joinLines ?? false,
+    baseColor: "none",
+    mergeColor: "yellow",
+    mergeOnTop: false,
+  });
+  return {
+    folderName: presetFolderName(base.name),
+    baseSrt,
+    mergeSrt,
+    merged,
+  };
+}

@@ -18,7 +18,7 @@ export function ToolForm({
   check,
   children,
 }: {
-  tool: "convert" | "shift" | "clean" | "merge" | "encoding";
+  tool: "convert" | "shift" | "clean" | "merge" | "encoding" | "preset";
   /** Form field name → files. */
   files: Record<string, File[]>;
   options: unknown;
