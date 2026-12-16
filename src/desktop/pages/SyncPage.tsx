@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
-import { Film, Pause, Play, Plus, RotateCcw, Save, SkipBack, SkipForward, Upload, X, Zap } from "lucide-react";
+import { Film, Pause, Play, Plus, RotateCcw, Save, SkipBack, SkipForward, Upload, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Field } from "@/client/components/Fields";
@@ -298,12 +298,10 @@ function VideoSyncWorkspace({
   const [rawCues, setRawCues] = useState<Cue[]>([]);
   const [subError, setSubError] = useState<string | null>(null);
 
-  const [sourceVideoPath, setSourceVideoPath] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string | null>(null);
   const [videoInfo, setVideoInfo] = useState<VideoPreviewInfo | null>(null);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
-  const [proxyLoading, setProxyLoading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
   const [playing, setPlaying] = useState(false);
@@ -467,7 +465,6 @@ function VideoSyncWorkspace({
 
   async function loadVideoFromPath(selected: string) {
     setVideoError(null);
-    setSourceVideoPath(selected);
     setVideoName(fileNameFromPath(selected));
     setVideoLoading(true);
     try {
@@ -482,27 +479,6 @@ function VideoSyncWorkspace({
       setVideoSrc(null);
     } finally {
       setVideoLoading(false);
-    }
-  }
-
-  async function createFastSyncProxy() {
-    if (!sourceVideoPath) return;
-    setVideoError(null);
-    setProxyLoading(true);
-    try {
-      const resumeMs = videoTimeMsRef.current;
-      const info = await invoke<VideoPreviewInfo>("prepare_fast_sync_proxy", { path: sourceVideoPath });
-      setVideoInfo(info);
-      setVideoSrc(info.streamUrl || convertFileSrc(info.previewPath));
-      publishTimeMs(resumeMs);
-      setPlaying(false);
-      toast.success("Fast 720p Sync Proxy ready — seeking is now instant.");
-    } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "Could not create Fast Sync Proxy.";
-      setVideoError(msg);
-      toast.error(msg);
-    } finally {
-      setProxyLoading(false);
     }
   }
 
@@ -634,7 +610,6 @@ function VideoSyncWorkspace({
 
   const targetCue = shiftedCues[selectedIndex];
   const is4k = (videoInfo?.width ?? 0) >= 3800 || (videoInfo?.height ?? 0) >= 2100;
-  const isProxyMode = videoInfo?.mode === "proxy-720p" || videoInfo?.mode === "cached-proxy";
   const settings = getSettings();
   const willAutoSave = Boolean(settings.autoSaveDir && settings.autoSaveAllTools);
 
@@ -671,38 +646,11 @@ function VideoSyncWorkspace({
                 type="button"
                 variant="outline"
                 pending={videoLoading}
-                disabled={proxyLoading}
                 onClick={() => void pickVideoFile()}
               >
                 <Film className="size-4" aria-hidden />
                 {videoLoading ? "Preparing video…" : videoName ? "Change video" : "Choose video"}
               </Button>
-              {sourceVideoPath && !isProxyMode ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  pending={proxyLoading}
-                  disabled={videoLoading}
-                  title="Builds a lightweight cached 720p x264 copy with 1s keyframes for instant x265 seeking. Leaves the original file untouched."
-                  onClick={() => void createFastSyncProxy()}
-                >
-                  <Zap className="size-3.5" aria-hidden />
-                  {proxyLoading ? "Creating 720p proxy…" : "Fast Sync Proxy (720p)"}
-                </Button>
-              ) : null}
-              {sourceVideoPath && isProxyMode ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  pending={videoLoading}
-                  disabled={proxyLoading}
-                  onClick={() => void loadVideoFromPath(sourceVideoPath)}
-                >
-                  Use original
-                </Button>
-              ) : null}
               {is4k ? <Badge variant="secondary">4K</Badge> : null}
               {videoInfo?.videoCodec ? <Badge variant="outline">{videoInfo.videoCodec.toUpperCase()}</Badge> : null}
               {videoInfo?.mode ? <Badge variant="outline">{videoInfo.mode}</Badge> : null}
@@ -712,11 +660,6 @@ function VideoSyncWorkspace({
                 ? `${videoName}${videoInfo?.width ? ` (${videoInfo.width}×${videoInfo.height})` : ""}`
                 : "MKV, MP4, MOV, WebM — streams from disk with hardware decode."}
             </p>
-            {sourceVideoPath && !isProxyMode && videoInfo?.videoCodec === "hevc" ? (
-              <p className="text-xs text-muted-foreground">
-                Tip: If x265 (HEVC) feels sluggish when jumping between cues, click <strong>Fast Sync Proxy (720p)</strong> for instant seeking (original file stays untouched for Fetch).
-              </p>
-            ) : null}
             {videoError ? <p className="text-xs text-destructive">{videoError}</p> : null}
           </CardContent>
         </Card>

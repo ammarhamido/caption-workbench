@@ -37,7 +37,7 @@ caption-workbench/
 │   ├── capabilities/default.json
 │   ├── icons/                 # macOS .icns, Windows .ico, PNGs
 │   └── src/
-│       ├── lib.rs             # Rust commands (4K video prep, proxy, cache, folder save, Finder/Explorer)
+│       ├── lib.rs             # Rust commands (4K video prep, cache, folder save, Finder/Explorer)
 │       ├── video_server.rs    # Localhost HTTP/1.1 Range server (512 KB chunks + Keep-Alive)
 │       ├── fingerprint.rs     # OpenSubtitles 64-bit MovieHash & release parser
 │       └── providers.rs       # Parallel OpenSubtitles / SubDL / SubSource / TMDB clients
@@ -80,10 +80,10 @@ All subtitle operations are pure functions operating on `Uint8Array` / `string`:
 
 ---
 
-## 3. 4K Video Preview, Fast Sync Proxy & Precision Sync (`src-tauri/src/` + `SyncPage.tsx`)
+## 3. 4K Video Preview & Precision Sync (`src-tauri/src/` + `SyncPage.tsx`)
 
 - **Local HTTP/1.1 Range streaming server (`src-tauri/src/video_server.rs`):**
-  - Streams local `.mp4`, `.mov`, `.webm`, and remuxed/proxy `.mp4` files over `http://127.0.0.1:<port>/video/<id>` with `512 KB` read chunks (`STREAM_CHUNK`), `TCP_NODELAY`, `HTTP/1.1 Keep-Alive` (15s idle timeout), and `206 Partial Content` byte-range support (instead of Tauri `asset://`, which fails on WebKit for large local media).
+  - Streams local `.mp4`, `.mov`, `.webm`, and remuxed `.mp4` files over `http://127.0.0.1:<port>/video/<id>` with `512 KB` read chunks (`STREAM_CHUNK`), `TCP_NODELAY`, `HTTP/1.1 Keep-Alive` (15s idle timeout), and `206 Partial Content` byte-range support (instead of Tauri `asset://`, which fails on WebKit for large local media).
 - **`prepare_video_preview(path)`** in `src-tauri/src/lib.rs`:
   1. Probes streams via `ffprobe` (run silently via `CREATE_NO_WINDOW` on Windows).
   2. **Direct Play**: If `.mp4`/`.mov`/`.m4v`/`.webm` with browser-playable audio (`aac`, `mp3`, `opus`, `vorbis`, `flac`, `alac`, `pcm_*`) and not `hev1`-tagged HEVC -> registers original file on `VideoStreamState` (`mode: "direct"`).
@@ -93,14 +93,10 @@ All subtitle operations are pure functions operating on `Uint8Array` / `string`:
      - Copies audio if `aac`/`mp3`/`alac`, otherwise transcodes audio only (`-c:a aac -b:a 192k -ac 2`).
      - Strips embedded subtitle/data tracks (`-sn -dn`) and writes single-pass `-f mp4` (no two-pass `+faststart` disk rewrite; `video_server.rs` serves `moov` byte-ranges directly).
      - Stores in `<AppCache>/video-cache/<hash>.mp4` atomically via `.tmp.mp4`.
-- **`prepare_fast_sync_proxy(path)`** in `src-tauri/src/lib.rs`:
-  - Optional on-demand command triggered from `SyncPage.tsx` (`Fast Sync Proxy (720p)`) for heavy `4K x265 10-bit` files or systems lacking HEVC hardware decode.
-  - Leaves the original file untouched (so `Fetch` `MovieHash` always hashes the original video).
-  - Builds a lightweight `720p H.264` (`h264_videotoolbox` on macOS with `libx264 -preset ultrafast` fallback; `libx264 -preset ultrafast` on Windows/Linux) with 1-second keyframes (`-g 24`) cached at `<AppCache>/video-cache/<hash>.proxy.mp4` (`mode: "proxy-720p"` / `"cached-proxy"`).
 - **`SyncPage.tsx` & Persistent Tab State (`App.tsx` + `tabs.tsx`)**:
   - `App.tsx` keeps primary working routes (`/fetch`, `/preset`, `/sync`, `/convert`, `/clean`, `/merge`, `/encoding`) mounted and hides inactive ones via `hidden`, preserving open files, Fetch search results, and active video/timing state across top-nav switching (`SyncPage` automatically pauses playback when hidden).
   - `SyncPage.tsx` keeps `4K Video Sync` and `Batch Shift` tab panels mounted (`keepMounted`), while `src/client/components/ui/tabs.tsx` provides high-contrast dark-mode pill styling (`dark:bg-card` + border) and `cursor-pointer`.
-  - `ActiveVideoJobs` in `src-tauri/src/lib.rs` prevents duplicate concurrent `ffmpeg` remux/proxy jobs for the same key, and `clear_video_cache` skips `.tmp.` files so active writes are never unlinked mid-run (`run_proxy_encode` uses `-hwaccel videotoolbox` on macOS).
+  - `ActiveVideoJobs` in `src-tauri/src/lib.rs` prevents duplicate concurrent `ffmpeg` remux jobs for the same key, and `clear_video_cache` skips `.tmp.` files so active writes are never unlinked mid-run.
   - Publishes playback time updates (`requestVideoFrameCallback` + `timeupdate` + `seeked`) to lightweight subscriber components (`LiveTimeReadout` and `LiveSubtitleOverlay`) via refs instead of re-rendering the 1,500-cue `CueListCard` (`React.memo`) on every video frame; `CueListCard` only updates when `activeCueIndex` actually changes.
   - Supports safe inline SRT formatting (`<i>`, `<b>`, `<u>`, `<font color>`) with `dir="auto"` for mixed Arabic RTL / English LTR text.
   - Supports global millisecond offset, partial shifts (`Shift from cue #N onward`), frame stepping (`±42ms`), speed (`0.5x`, `1x`, `1.5x`), and clicking any cue to seek directly.

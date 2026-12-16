@@ -340,9 +340,9 @@ fn inspect_video_source(path: &str) -> Result<VideoSourceMeta, String> {
 
 fn missing_ffmpeg_error() -> String {
     if cfg!(target_os = "windows") {
-        "ffmpeg is required to preview MKV/AC3/DTS or build a Fast Sync Proxy. Install it via: winget install Gyan.FFmpeg"
+        "ffmpeg is required to preview MKV or AC3/DTS audio without re-encoding. Install it via: winget install Gyan.FFmpeg"
     } else {
-        "ffmpeg is required to preview MKV/AC3/DTS or build a Fast Sync Proxy. Install it via: brew install ffmpeg"
+        "ffmpeg is required to preview MKV or AC3/DTS audio without re-encoding. Install it via: brew install ffmpeg"
     }
     .to_string()
 }
@@ -481,180 +481,6 @@ async fn prepare_video_preview(
             info.probe.width,
             info.probe.height,
             info.probe.duration_ms,
-        ))
-    })
-    .await
-    .map_err(|e| format!("Background task error: {e}"))?
-}
-
-fn run_proxy_encode(
-    ffmpeg: &Path,
-    src: &Path,
-    tmp: &Path,
-    audio_codec: &str,
-    use_videotoolbox: bool,
-) -> Result<std::process::Output, String> {
-    let mut cmd = command_hidden(ffmpeg);
-    cmd.args(["-y", "-v", "error"]);
-    if use_videotoolbox {
-        cmd.args(["-hwaccel", "videotoolbox"]);
-    }
-    cmd.arg("-i")
-        .arg(src)
-        .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
-
-    if use_videotoolbox {
-        cmd.args([
-            "-vf",
-            "scale=w=-2:h='min(720,ih)',format=yuv420p",
-            "-c:v",
-            "h264_videotoolbox",
-            "-b:v",
-            "2200k",
-            "-g",
-            "24",
-        ]);
-    } else {
-        cmd.args([
-            "-vf",
-            "scale=w=-2:h='min(720,ih)'",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "24",
-            "-pix_fmt",
-            "yuv420p",
-            "-g",
-            "24",
-            "-keyint_min",
-            "24",
-            "-sc_threshold",
-            "0",
-        ]);
-    }
-
-    if matches!(audio_codec, "aac" | "mp3" | "alac") {
-        cmd.args(["-c:a", "copy"]);
-    } else if !audio_codec.is_empty() {
-        cmd.args(["-c:a", "aac", "-b:a", "128k", "-ac", "2"]);
-    }
-
-    cmd.args(["-f", "mp4"]).arg(tmp);
-    cmd.output()
-        .map_err(|e| format!("Failed to start ffmpeg: {e}"))
-}
-
-#[tauri::command]
-async fn prepare_fast_sync_proxy(
-    app: AppHandle,
-    stream_state: State<'_, VideoStreamState>,
-    jobs_state: State<'_, ActiveVideoJobs>,
-    path: String,
-) -> Result<VideoPreviewInfo, String> {
-    let stream_mgr = stream_state.inner().clone();
-    let jobs_mgr = jobs_state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let info = inspect_video_source(&path)?;
-        let key = fnv1a_hash(&format!("proxy720|{path}|{}|{}", info.size, info.modified_secs));
-        let cache_dir = video_cache_dir(&app)?;
-        let cached = cache_dir.join(format!("{key}.proxy.mp4"));
-
-        let proxy_probe = || {
-            find_binary("ffprobe")
-                .map(|fp| probe_video(&fp, &cached))
-                .unwrap_or_default()
-        };
-
-        if cached.is_file() {
-            let p = proxy_probe();
-            return Ok(preview_info_from_cached(
-                cached,
-                format!("{key}.proxy.mp4"),
-                &stream_mgr,
-                "cached-proxy",
-                if p.video_codec.is_empty() {
-                    "h264".to_string()
-                } else {
-                    p.video_codec
-                },
-                if p.audio_codec.is_empty() {
-                    info.probe.audio_codec
-                } else {
-                    p.audio_codec
-                },
-                p.width.or(info.probe.width),
-                p.height.or(info.probe.height),
-                p.duration_ms.or(info.probe.duration_ms),
-            ));
-        }
-
-        let ffmpeg = find_binary("ffmpeg").ok_or_else(missing_ffmpeg_error)?;
-        let _guard = jobs_mgr.acquire(format!("proxy:{key}"))?;
-
-        if cached.is_file() {
-            let p = proxy_probe();
-            return Ok(preview_info_from_cached(
-                cached,
-                format!("{key}.proxy.mp4"),
-                &stream_mgr,
-                "cached-proxy",
-                if p.video_codec.is_empty() {
-                    "h264".to_string()
-                } else {
-                    p.video_codec
-                },
-                if p.audio_codec.is_empty() {
-                    info.probe.audio_codec
-                } else {
-                    p.audio_codec
-                },
-                p.width.or(info.probe.width),
-                p.height.or(info.probe.height),
-                p.duration_ms.or(info.probe.duration_ms),
-            ));
-        }
-
-        let tmp = cache_dir.join(format!("{key}.proxy.tmp.mp4"));
-
-        let out = if cfg!(target_os = "macos") {
-            let vt_out = run_proxy_encode(&ffmpeg, &info.src, &tmp, &info.probe.audio_codec, true)?;
-            if vt_out.status.success() {
-                vt_out
-            } else if vt_out.status.code().is_some() {
-                let _ = fs::remove_file(&tmp);
-                run_proxy_encode(&ffmpeg, &info.src, &tmp, &info.probe.audio_codec, false)?
-            } else {
-                vt_out
-            }
-        } else {
-            run_proxy_encode(&ffmpeg, &info.src, &tmp, &info.probe.audio_codec, false)?
-        };
-
-        if !out.status.success() {
-            let _ = fs::remove_file(&tmp);
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("ffmpeg could not build Fast Sync Proxy: {err}"));
-        }
-
-        fs::rename(&tmp, &cached).map_err(|e| format!("Failed to finalize proxy cache: {e}"))?;
-
-        let p = proxy_probe();
-        Ok(preview_info_from_cached(
-            cached,
-            format!("{key}.proxy.mp4"),
-            &stream_mgr,
-            "proxy-720p",
-            "h264".to_string(),
-            if p.audio_codec.is_empty() {
-                info.probe.audio_codec
-            } else {
-                p.audio_codec
-            },
-            p.width.or(info.probe.width),
-            p.height.or(info.probe.height),
-            p.duration_ms.or(info.probe.duration_ms),
         ))
     })
     .await
@@ -813,7 +639,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             check_ffmpeg,
             prepare_video_preview,
-            prepare_fast_sync_proxy,
             get_video_cache_stats,
             clear_video_cache,
             save_files_to_dir,
@@ -843,17 +668,16 @@ mod tests {
     #[test]
     fn guards_duplicate_in_flight_video_jobs_until_dropped() {
         let jobs = ActiveVideoJobs::default();
-        let guard = jobs.acquire("proxy:abc".to_string()).expect("first acquire succeeds");
-        assert!(jobs.acquire("proxy:abc".to_string()).is_err());
-        assert!(jobs.acquire("remux:abc".to_string()).is_ok());
+        let guard = jobs.acquire("remux:abc".to_string()).expect("first acquire succeeds");
+        assert!(jobs.acquire("remux:abc".to_string()).is_err());
+        assert!(jobs.acquire("remux:def".to_string()).is_ok());
         drop(guard);
-        assert!(jobs.acquire("proxy:abc".to_string()).is_ok());
+        assert!(jobs.acquire("remux:abc".to_string()).is_ok());
     }
 
     #[test]
     fn detects_temp_cache_files_so_clear_cache_skips_active_writes() {
-        assert!(is_temp_cache_file(Path::new("/tmp/19aae3b1.proxy.tmp.mp4")));
         assert!(is_temp_cache_file(Path::new("/tmp/19aae3b1.tmp.mp4")));
-        assert!(!is_temp_cache_file(Path::new("/tmp/19aae3b1.proxy.mp4")));
+        assert!(!is_temp_cache_file(Path::new("/tmp/19aae3b1.mp4")));
     }
 }
