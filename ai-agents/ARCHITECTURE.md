@@ -97,7 +97,10 @@ All subtitle operations are pure functions operating on `Uint8Array` / `string`:
   - Optional on-demand command triggered from `SyncPage.tsx` (`Fast Sync Proxy (720p)`) for heavy `4K x265 10-bit` files or systems lacking HEVC hardware decode.
   - Leaves the original file untouched (so `Fetch` `MovieHash` always hashes the original video).
   - Builds a lightweight `720p H.264` (`h264_videotoolbox` on macOS with `libx264 -preset ultrafast` fallback; `libx264 -preset ultrafast` on Windows/Linux) with 1-second keyframes (`-g 24`) cached at `<AppCache>/video-cache/<hash>.proxy.mp4` (`mode: "proxy-720p"` / `"cached-proxy"`).
-- **`SyncPage.tsx` Decoupled Live Overlay**:
+- **`SyncPage.tsx` & Persistent Tab State (`App.tsx` + `tabs.tsx`)**:
+  - `App.tsx` keeps primary working routes (`/fetch`, `/preset`, `/sync`, `/convert`, `/clean`, `/merge`, `/encoding`) mounted and hides inactive ones via `hidden`, preserving open files, Fetch search results, and active video/timing state across top-nav switching (`SyncPage` automatically pauses playback when hidden).
+  - `SyncPage.tsx` keeps `4K Video Sync` and `Batch Shift` tab panels mounted (`keepMounted`), while `src/client/components/ui/tabs.tsx` provides high-contrast dark-mode pill styling (`dark:bg-card` + border) and `cursor-pointer`.
+  - `ActiveVideoJobs` in `src-tauri/src/lib.rs` prevents duplicate concurrent `ffmpeg` remux/proxy jobs for the same key, and `clear_video_cache` skips `.tmp.` files so active writes are never unlinked mid-run (`run_proxy_encode` uses `-hwaccel videotoolbox` on macOS).
   - Publishes playback time updates (`requestVideoFrameCallback` + `timeupdate` + `seeked`) to lightweight subscriber components (`LiveTimeReadout` and `LiveSubtitleOverlay`) via refs instead of re-rendering the 1,500-cue `CueListCard` (`React.memo`) on every video frame; `CueListCard` only updates when `activeCueIndex` actually changes.
   - Supports safe inline SRT formatting (`<i>`, `<b>`, `<u>`, `<font color>`) with `dir="auto"` for mixed Arabic RTL / English LTR text.
   - Supports global millisecond offset, partial shifts (`Shift from cue #N onward`), frame stepping (`±42ms`), speed (`0.5x`, `1x`, `1.5x`), and clicking any cue to seek directly.

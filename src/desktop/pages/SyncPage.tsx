@@ -103,13 +103,23 @@ function renderInlineTags(input: string): ReactNode[] {
 
 export function SyncPage({
   onNavigate,
+  isActive = true,
   handoff,
   onConsumeHandoff,
 }: {
   onNavigate: (to: DesktopRoute) => void;
+  isActive?: boolean;
   handoff?: SyncHandoff | null;
   onConsumeHandoff?: () => void;
 }) {
+  const [syncTab, setSyncTab] = useState<"video-sync" | "batch-shift">("video-sync");
+
+  useEffect(() => {
+    if (handoff) {
+      setSyncTab("video-sync");
+    }
+  }, [handoff]);
+
   return (
     <Page>
       <PageHeader
@@ -117,15 +127,20 @@ export function SyncPage({
         title="Sync & Shift timing"
         description="Preview subtitles live over 4K video for millisecond precision, or shift batches."
       />
-      <Tabs defaultValue="video-sync">
+      <Tabs value={syncTab} onValueChange={(value) => setSyncTab(value as "video-sync" | "batch-shift")}>
         <TabsList>
           <TabsTrigger value="video-sync">4K Video Sync</TabsTrigger>
           <TabsTrigger value="batch-shift">Batch Shift</TabsTrigger>
         </TabsList>
-        <TabsContent value="video-sync" className="pt-4">
-          <VideoSyncWorkspace onNavigate={onNavigate} handoff={handoff} onConsumeHandoff={onConsumeHandoff} />
+        <TabsContent value="video-sync" keepMounted className="pt-4">
+          <VideoSyncWorkspace
+            onNavigate={onNavigate}
+            isActive={isActive && syncTab === "video-sync"}
+            handoff={handoff}
+            onConsumeHandoff={onConsumeHandoff}
+          />
         </TabsContent>
-        <TabsContent value="batch-shift" className="pt-4">
+        <TabsContent value="batch-shift" keepMounted className="pt-4">
           <BatchShiftWorkspace onNavigate={onNavigate} />
         </TabsContent>
       </Tabs>
@@ -265,10 +280,12 @@ const CueListCard = memo(function CueListCard({
 
 function VideoSyncWorkspace({
   onNavigate,
+  isActive = true,
   handoff,
   onConsumeHandoff,
 }: {
   onNavigate: (to: DesktopRoute) => void;
+  isActive?: boolean;
   handoff?: SyncHandoff | null;
   onConsumeHandoff?: () => void;
 }) {
@@ -341,10 +358,26 @@ function VideoSyncWorkspace({
   }, [shiftedCues]);
 
   useEffect(() => {
+    if (isActive) return;
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause();
+    }
+  }, [isActive]);
+
+  useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
     el.playbackRate = playbackRate;
   }, [playbackRate, videoSrc]);
+
+  useEffect(() => {
+    if (isActive) return;
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause();
+    }
+  }, [isActive]);
 
   useEffect(() => {
     const el = videoRef.current;

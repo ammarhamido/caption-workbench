@@ -9,12 +9,57 @@ use providers::{
     VideoFingerprintResult,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager, State};
 use video_server::VideoStreamState;
+
+#[derive(Clone, Default)]
+struct ActiveVideoJobs {
+    in_flight: Arc<Mutex<HashSet<String>>>,
+}
+
+impl ActiveVideoJobs {
+    fn acquire(&self, key: String) -> Result<ActiveJobGuard, String> {
+        let mut set = self
+            .in_flight
+            .lock()
+            .map_err(|_| "Video job lock poisoned.".to_string())?;
+        if !set.insert(key.clone()) {
+            return Err(
+                "This video is already being prepared in the background. Please wait for it to finish."
+                    .to_string(),
+            );
+        }
+        Ok(ActiveJobGuard {
+            jobs: self.clone(),
+            key,
+        })
+    }
+}
+
+struct ActiveJobGuard {
+    jobs: ActiveVideoJobs,
+    key: String,
+}
+
+impl Drop for ActiveJobGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.jobs.in_flight.lock() {
+            set.remove(&self.key);
+        }
+    }
+}
+
+fn is_temp_cache_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.contains(".tmp."))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -331,9 +376,11 @@ fn preview_info_from_cached(
 async fn prepare_video_preview(
     app: AppHandle,
     stream_state: State<'_, VideoStreamState>,
+    jobs_state: State<'_, ActiveVideoJobs>,
     path: String,
 ) -> Result<VideoPreviewInfo, String> {
     let stream_mgr = stream_state.inner().clone();
+    let jobs_mgr = jobs_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let info = inspect_video_source(&path)?;
         let container_ok = matches!(info.ext.as_str(), "mp4" | "mov" | "m4v" | "webm");
@@ -377,6 +424,21 @@ async fn prepare_video_preview(
         }
 
         let ffmpeg = find_binary("ffmpeg").ok_or_else(missing_ffmpeg_error)?;
+        let _guard = jobs_mgr.acquire(format!("remux:{key}"))?;
+
+        if cached.is_file() {
+            return Ok(preview_info_from_cached(
+                cached,
+                format!("{key}.mp4"),
+                &stream_mgr,
+                "cached-remux",
+                info.probe.video_codec,
+                info.probe.audio_codec,
+                info.probe.width,
+                info.probe.height,
+                info.probe.duration_ms,
+            ));
+        }
 
         let tmp = cache_dir.join(format!("{key}.tmp.mp4"));
         let mut cmd = command_hidden(&ffmpeg);
@@ -433,7 +495,11 @@ fn run_proxy_encode(
     use_videotoolbox: bool,
 ) -> Result<std::process::Output, String> {
     let mut cmd = command_hidden(ffmpeg);
-    cmd.args(["-y", "-v", "error", "-i"])
+    cmd.args(["-y", "-v", "error"]);
+    if use_videotoolbox {
+        cmd.args(["-hwaccel", "videotoolbox"]);
+    }
+    cmd.arg("-i")
         .arg(src)
         .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
 
@@ -484,9 +550,11 @@ fn run_proxy_encode(
 async fn prepare_fast_sync_proxy(
     app: AppHandle,
     stream_state: State<'_, VideoStreamState>,
+    jobs_state: State<'_, ActiveVideoJobs>,
     path: String,
 ) -> Result<VideoPreviewInfo, String> {
     let stream_mgr = stream_state.inner().clone();
+    let jobs_mgr = jobs_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let info = inspect_video_source(&path)?;
         let key = fnv1a_hash(&format!("proxy720|{path}|{}|{}", info.size, info.modified_secs));
@@ -523,15 +591,42 @@ async fn prepare_fast_sync_proxy(
         }
 
         let ffmpeg = find_binary("ffmpeg").ok_or_else(missing_ffmpeg_error)?;
+        let _guard = jobs_mgr.acquire(format!("proxy:{key}"))?;
+
+        if cached.is_file() {
+            let p = proxy_probe();
+            return Ok(preview_info_from_cached(
+                cached,
+                format!("{key}.proxy.mp4"),
+                &stream_mgr,
+                "cached-proxy",
+                if p.video_codec.is_empty() {
+                    "h264".to_string()
+                } else {
+                    p.video_codec
+                },
+                if p.audio_codec.is_empty() {
+                    info.probe.audio_codec
+                } else {
+                    p.audio_codec
+                },
+                p.width.or(info.probe.width),
+                p.height.or(info.probe.height),
+                p.duration_ms.or(info.probe.duration_ms),
+            ));
+        }
+
         let tmp = cache_dir.join(format!("{key}.proxy.tmp.mp4"));
 
         let out = if cfg!(target_os = "macos") {
             let vt_out = run_proxy_encode(&ffmpeg, &info.src, &tmp, &info.probe.audio_codec, true)?;
             if vt_out.status.success() {
                 vt_out
-            } else {
+            } else if vt_out.status.code().is_some() {
                 let _ = fs::remove_file(&tmp);
                 run_proxy_encode(&ffmpeg, &info.src, &tmp, &info.probe.audio_codec, false)?
+            } else {
+                vt_out
             }
         } else {
             run_proxy_encode(&ffmpeg, &info.src, &tmp, &info.probe.audio_codec, false)?
@@ -573,6 +668,10 @@ fn get_video_cache_stats(app: AppHandle) -> Result<CacheStats, String> {
     let mut total_bytes = 0u64;
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
+            let path = entry.path();
+            if is_temp_cache_file(&path) {
+                continue;
+            }
             if let Ok(meta) = entry.metadata() {
                 if meta.is_file() {
                     file_count += 1;
@@ -595,6 +694,9 @@ fn clear_video_cache(app: AppHandle) -> Result<usize, String> {
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
+            if is_temp_cache_file(&path) {
+                continue;
+            }
             if path.is_file() && fs::remove_file(path).is_ok() {
                 removed += 1;
             }
@@ -704,6 +806,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(ProviderState::new())
         .manage(VideoStreamState::start())
+        .manage(ActiveVideoJobs::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -726,7 +829,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_fs_component;
+    use super::{is_temp_cache_file, sanitize_fs_component, ActiveVideoJobs};
+    use std::path::Path;
 
     #[test]
     fn sanitizes_windows_illegal_characters_and_trailing_dots() {
@@ -734,5 +838,22 @@ mod tests {
             sanitize_fs_component("srt-Movie: Part 1? \"Cut\"... "),
             "srt-Movie_ Part 1_ _Cut_"
         );
+    }
+
+    #[test]
+    fn guards_duplicate_in_flight_video_jobs_until_dropped() {
+        let jobs = ActiveVideoJobs::default();
+        let guard = jobs.acquire("proxy:abc".to_string()).expect("first acquire succeeds");
+        assert!(jobs.acquire("proxy:abc".to_string()).is_err());
+        assert!(jobs.acquire("remux:abc".to_string()).is_ok());
+        drop(guard);
+        assert!(jobs.acquire("proxy:abc".to_string()).is_ok());
+    }
+
+    #[test]
+    fn detects_temp_cache_files_so_clear_cache_skips_active_writes() {
+        assert!(is_temp_cache_file(Path::new("/tmp/19aae3b1.proxy.tmp.mp4")));
+        assert!(is_temp_cache_file(Path::new("/tmp/19aae3b1.tmp.mp4")));
+        assert!(!is_temp_cache_file(Path::new("/tmp/19aae3b1.proxy.mp4")));
     }
 }

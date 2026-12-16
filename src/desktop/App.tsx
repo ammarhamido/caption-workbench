@@ -52,38 +52,55 @@ export function App() {
     navigate("/sync");
   }
 
-  function renderPage() {
+  function renderBody() {
     if (!ready) {
       return <div className="py-12 text-center text-sm text-muted-foreground">Loading…</div>;
     }
-    if (route === "/") return <HomePage onNavigate={navigate} />;
-    if (route === "/fetch") return <FetchPage onNavigate={navigate} onOpenInSync={openInSync} />;
-    if (route === "/preset") return <PresetPage onNavigate={navigate} />;
-    if (route === "/sync") {
-      return (
-        <SyncPage
-          onNavigate={navigate}
-          handoff={syncHandoff}
-          onConsumeHandoff={() => setSyncHandoff(null)}
-        />
-      );
-    }
-    if (route === "/convert") return <ConvertPage onNavigate={navigate} />;
-    if (route === "/clean") return <CleanPage onNavigate={navigate} />;
-    if (route === "/merge") return <MergePage onNavigate={navigate} />;
-    if (route === "/encoding") return <EncodingPage onNavigate={navigate} />;
-    if (route === "/jobs") return <JobsPage onNavigate={navigate} />;
-    if (route === "/settings") return <SettingsPage onNavigate={navigate} />;
-    if (route.startsWith("/jobs/")) {
-      return <JobDetailPage jobId={route.slice("/jobs/".length)} onNavigate={navigate} />;
-    }
-    return <HomePage onNavigate={navigate} />;
+
+    return (
+      <div className="w-full">
+        {/* Keep primary working views mounted so switching tabs never drops open files, search results, or active jobs. */}
+        <div hidden={route !== "/fetch"} className={route === "/fetch" ? undefined : "hidden"}>
+          <FetchPage onNavigate={navigate} onOpenInSync={openInSync} />
+        </div>
+        <div hidden={route !== "/preset"} className={route === "/preset" ? undefined : "hidden"}>
+          <PresetPage onNavigate={navigate} />
+        </div>
+        <div hidden={route !== "/sync"} className={route === "/sync" ? undefined : "hidden"}>
+          <SyncPage
+            onNavigate={navigate}
+            isActive={route === "/sync"}
+            handoff={syncHandoff}
+            onConsumeHandoff={() => setSyncHandoff(null)}
+          />
+        </div>
+        <div hidden={route !== "/convert"} className={route === "/convert" ? undefined : "hidden"}>
+          <ConvertPage onNavigate={navigate} />
+        </div>
+        <div hidden={route !== "/clean"} className={route === "/clean" ? undefined : "hidden"}>
+          <CleanPage onNavigate={navigate} />
+        </div>
+        <div hidden={route !== "/merge"} className={route === "/merge" ? undefined : "hidden"}>
+          <MergePage onNavigate={navigate} />
+        </div>
+        <div hidden={route !== "/encoding"} className={route === "/encoding" ? undefined : "hidden"}>
+          <EncodingPage onNavigate={navigate} />
+        </div>
+
+        {route === "/" ? <HomePage onNavigate={navigate} /> : null}
+        {route === "/jobs" ? <JobsPage onNavigate={navigate} /> : null}
+        {route === "/settings" ? <SettingsPage onNavigate={navigate} /> : null}
+        {route.startsWith("/jobs/") ? (
+          <JobDetailPage jobId={route.slice("/jobs/".length)} onNavigate={navigate} />
+        ) : null}
+      </div>
+    );
   }
 
   return (
     <>
       <DesktopShell route={route} onNavigate={navigate}>
-        {renderPage()}
+        {renderBody()}
       </DesktopShell>
       <Toaster position="bottom-right" />
     </>
