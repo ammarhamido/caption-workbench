@@ -5,25 +5,23 @@ Use this backlog when the user asks to expand Caption Workbench.
 ---
 
 ## Completed Core & Phase 1–2 Milestones
-- [x] **Tauri v2 Offline Desktop Shell (macOS Apple Silicon):** AppData storage (`settings.json`, `jobs.json`, `jobs/<id>/`), native folder saving, `open_folder_in_file_manager`, transparent PNG icon, and Tailwind v4 desktop build.
-- [x] **UTF-8 + Nearest Merge Preset + Windows-1256 Arabic:** Auto-detects `Windows-1256`, converts both files to UTF-8 SRT, merges nearest cues in Yellow (bottom), and packages `srt-<base-name>/`.
-- [x] **4K Video Sync Player (`Sync & 4K`):** Zero-copy `asset://` streaming, `ffmpeg -c:v copy -tag:v hvc1` remux cache for `.mkv`, frame-accurate subtitle overlay, millisecond nudges, and partial section shifts.
+- [x] **Tauri v2 Offline Desktop Shell (macOS & Windows):** AppData storage (`settings.json`, `jobs.json`, `jobs/<id>/`), native folder saving with Windows filename sanitization, `open_folder_in_file_manager` (Explorer/Finder), transparent PNG/ICO icon, OS-aware UI labels, and Tailwind v4 desktop build.
+- [x] **UTF-8 + Nearest Merge Preset + Multi-Language Encodings:** Auto-detects `Windows-1256` (Arabic), `Windows-1251` (Russian/Ukrainian Cyrillic), `Windows-1252`, `UTF-16`, converts both files to UTF-8 SRT, merges nearest cues in Yellow (bottom), and packages `srt-<base-name>/`.
+- [x] **4K Video Sync Player (`Sync & 4K`) & Performance Pipeline:** Local HTTP/1.1 Range server (`video_server.rs` with 512 KB chunks + Keep-Alive), single-pass `ffmpeg -c:v copy -tag:v hvc1` remux cache for `.mkv`/`hev1`, `ActiveVideoJobs` duplicate-job lock & temp-cache protection, persistent tab/route state (`App.tsx` + `keepMounted` tabs + dark-mode contrast fix), frame-decoupled `LiveSubtitleOverlay`/`LiveTimeReadout` + memoized `CueListCard`, millisecond nudges, and partial section shifts.
+- [x] **Windows CI/CD & Runtime Fixes:** GitHub Actions multi-OS workflow (`.github/workflows/release.yml`), silent Windows `ffmpeg`/`ffprobe` (`CREATE_NO_WINDOW`), WinGet/Scoop/Chocolatey/app-dir binary lookup, and Explorer `spawn()` fix.
 - [x] **Automatic Subtitle Downloader (`Fetch`):**
   - [x] Rust `MovieHash` & Release Parser (`src-tauri/src/fingerprint.rs`).
   - [x] Parallel REST API clients (`src-tauri/src/providers.rs`) for OpenSubtitles, SubDL, SubSource, and optional TMDB resolver + caching.
+  - [x] Configurable auto-fetch languages (`English`, `Arabic`, `Russian`, `Ukrainian`, etc.) + archive extension normalization.
   - [x] Smart Scoring (`HashMatch`, `ReleaseGroup`, `Source`, `Resolution`, `Codec`, `HI`) + in-memory `.zip` extraction via `fflate`.
   - [x] `FetchPage.tsx` + `SettingsPage.tsx` API keys & connection tester + 1-click **Download & Run Preset** and **Merge & Open in 4K Sync**.
 
 ---
 
 ## Priority 1: Zero-Setup Distribution (Windows & macOS)
-- [ ] **Bundle `ffmpeg` & `ffprobe` as Tauri Sidecars (`externalBin`):**
-  - Currently `src-tauri/src/lib.rs` expects `ffmpeg` and `ffprobe` installed on the machine (`/opt/homebrew/bin` or `PATH`).
-  - For Windows `.exe` end-users (and macOS users without Homebrew), place platform-specific binaries in `src-tauri/binaries/ffmpeg-<target-triple>` and check `app.path().resource_dir()` / sidecar path first in `find_binary()`.
-- [ ] **Hide Console Window on Windows (`CREATE_NO_WINDOW`):**
-  - In `src-tauri/src/lib.rs`, apply `.creation_flags(0x08000000)` under `#[cfg(target_os = "windows")]` to `ffmpeg` and `ffprobe` `Command` calls so no terminal window flashes during `.mkv` probing/remuxing.
-- [ ] **Enable GitHub Actions CI/CD:**
-  - Copy `ai-agents/github-release-workflow.example.yml` to `.github/workflows/release.yml` to build `.exe` (Windows) and `.dmg` (macOS) automatically.
+- [ ] **Bundle `ffmpeg` & `ffprobe` as Tauri Sidecars / Resources:**
+  - Currently `src-tauri/src/lib.rs` already checks beside the executable (`exe_dir` / `exe_dir/ffmpeg`) plus Homebrew/WinGet/Scoop/Chocolatey/`PATH`.
+  - To make `.mkv` playback work out-of-the-box without installing `ffmpeg` externally (`winget install Gyan.FFmpeg` / `brew install ffmpeg`), optionally download platform binaries in `.github/workflows/release.yml` and package them via `bundle.externalBin` or `bundle.resources`.
 
 ---
 
@@ -36,8 +34,8 @@ Use this backlog when the user asks to expand Caption Workbench.
   - Font size slider, bottom margin, and preview toggle for yellow/merged tracks (`mergeColor: yellow`).
 - [ ] **Keyboard Shortcuts in 4K Sync:**
   - `Space` (Play/Pause), `Left`/`Right` (`±1s` or `±1f`), `[` / `]` (`-50ms` / `+50ms`), `J`/`K` (Prev/Next cue).
-- [ ] **Optional `libmpv` Fallback / Engine (Windows HEVC / Dolby Vision):**
-  - On Windows, if a system lacks the HEVC extension for WebView2 `<video>`, either transcode preview proxy when requested or integrate `libmpv` for universal 4K HDR/AV1/DTS playback.
+- [ ] **Optional `libmpv` Engine (Instant 4K x265 / HDR / AV1 / DTS Without Cache):**
+  - Integrating embedded `libmpv` eliminates all `.mkv` remuxing and disk caching completely (opens 4K x265 10-bit in `< 1s`, `0 GB` cache, instant seeking; ~25–40 MB extra bundle size + cross-OS `libmpv` dynamic libraries).
 
 ---
 

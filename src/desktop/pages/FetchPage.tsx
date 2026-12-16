@@ -168,25 +168,25 @@ export function FetchPage({
   onNavigate: (to: DesktopRoute) => void;
   onOpenInSync: (handoff: SyncHandoff) => void;
 }) {
-  const initialSettings = getSettings();
+  const currentSettings = getSettings();
   const anyProviderConfigured = Boolean(
-    initialSettings.providers.opensubtitlesApiKey.trim() ||
-      initialSettings.providers.subdlApiKey.trim() ||
-      initialSettings.providers.subsourceApiKey.trim(),
+    currentSettings.providers.opensubtitlesApiKey.trim() ||
+      currentSettings.providers.subdlApiKey.trim() ||
+      currentSettings.providers.subsourceApiKey.trim(),
   );
 
   const [activeLanguages, setActiveLanguages] = useState<SubtitleLanguageCode[]>(
-    () => initialSettings.fetchLanguages,
+    () => currentSettings.fetchLanguages,
   );
   const [baseLang, setBaseLang] = useState<SubtitleLanguageCode>(() =>
-    initialSettings.fetchLanguages.includes(initialSettings.defaultBaseLanguage)
-      ? initialSettings.defaultBaseLanguage
-      : initialSettings.fetchLanguages[0] ?? "en",
+    currentSettings.fetchLanguages.includes(currentSettings.defaultBaseLanguage)
+      ? currentSettings.defaultBaseLanguage
+      : currentSettings.fetchLanguages[0] ?? "en",
   );
   const [mergeLang, setMergeLang] = useState<SubtitleLanguageCode>(() =>
-    initialSettings.fetchLanguages.includes(initialSettings.defaultMergeLanguage)
-      ? initialSettings.defaultMergeLanguage
-      : initialSettings.fetchLanguages[1] ?? initialSettings.fetchLanguages[0] ?? "ar",
+    currentSettings.fetchLanguages.includes(currentSettings.defaultMergeLanguage)
+      ? currentSettings.defaultMergeLanguage
+      : currentSettings.fetchLanguages[1] ?? currentSettings.fetchLanguages[0] ?? "ar",
   );
 
   const [videoPath, setVideoPath] = useState<string | null>(null);

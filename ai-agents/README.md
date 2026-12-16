@@ -83,9 +83,9 @@ pnpm dev
 3. **Tauri Drag & Drop (`src-tauri/tauri.conf.json`):**
    - Keep `"dragDropEnabled": false` on the main window in `tauri.conf.json` so HTML5 `onDrop` works natively on `FileDrop` components.
 
-4. **macOS GUI `PATH` & External Binaries (`src-tauri/src/lib.rs`):**
+4. **GUI `PATH`, Windows Subprocesses & External Binaries (`src-tauri/src/lib.rs`):**
    - GUI `.app` bundles launched from macOS Finder do **not** inherit Homebrew's `PATH`.
-   - `find_binary()` explicitly checks `/opt/homebrew/bin` and `/usr/local/bin` before `PATH`. Keep this pattern (and add Windows sidecar/path lookups when packaging for Windows).
+   - `find_binary()` checks `/opt/homebrew/bin` and `/usr/local/bin` on Unix, and `exe_dir`, `WinGet\Links`, `Scoop\shims`, `Chocolatey\bin`, and `C:\ffmpeg\bin` on Windows before `PATH`. On Windows, always spawn `ffmpeg`/`ffprobe` via `command_hidden()` (`CREATE_NO_WINDOW`).
 
 5. **Opening User Folders (`open_folder_in_file_manager`):**
    - Tauri's `plugin-opener` enforces path scopes that reject arbitrary user-selected folders at runtime.

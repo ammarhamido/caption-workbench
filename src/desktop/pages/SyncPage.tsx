@@ -2,7 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import { Film, Pause, Play, Plus, RotateCcw, Save, SkipBack, SkipForward, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Field } from "@/client/components/Fields";
 import { FileDrop } from "@/client/components/FileDrop";
@@ -103,13 +103,23 @@ function renderInlineTags(input: string): ReactNode[] {
 
 export function SyncPage({
   onNavigate,
+  isActive = true,
   handoff,
   onConsumeHandoff,
 }: {
   onNavigate: (to: DesktopRoute) => void;
+  isActive?: boolean;
   handoff?: SyncHandoff | null;
   onConsumeHandoff?: () => void;
 }) {
+  const [syncTab, setSyncTab] = useState<"video-sync" | "batch-shift">("video-sync");
+
+  useEffect(() => {
+    if (handoff) {
+      setSyncTab("video-sync");
+    }
+  }, [handoff]);
+
   return (
     <Page>
       <PageHeader
@@ -117,15 +127,20 @@ export function SyncPage({
         title="Sync & Shift timing"
         description="Preview subtitles live over 4K video for millisecond precision, or shift batches."
       />
-      <Tabs defaultValue="video-sync">
+      <Tabs value={syncTab} onValueChange={(value) => setSyncTab(value as "video-sync" | "batch-shift")}>
         <TabsList>
           <TabsTrigger value="video-sync">4K Video Sync</TabsTrigger>
           <TabsTrigger value="batch-shift">Batch Shift</TabsTrigger>
         </TabsList>
-        <TabsContent value="video-sync" className="pt-4">
-          <VideoSyncWorkspace onNavigate={onNavigate} handoff={handoff} onConsumeHandoff={onConsumeHandoff} />
+        <TabsContent value="video-sync" keepMounted className="pt-4">
+          <VideoSyncWorkspace
+            onNavigate={onNavigate}
+            isActive={isActive && syncTab === "video-sync"}
+            handoff={handoff}
+            onConsumeHandoff={onConsumeHandoff}
+          />
         </TabsContent>
-        <TabsContent value="batch-shift" className="pt-4">
+        <TabsContent value="batch-shift" keepMounted className="pt-4">
           <BatchShiftWorkspace onNavigate={onNavigate} />
         </TabsContent>
       </Tabs>
@@ -133,16 +148,150 @@ export function SyncPage({
   );
 }
 
+type TimeSubscriber = (ms: number) => void;
+
+const LiveTimeReadout = memo(function LiveTimeReadout({
+  timeRef,
+  subscribersRef,
+  resetToken,
+}: {
+  timeRef: MutableRefObject<number>;
+  subscribersRef: MutableRefObject<Set<TimeSubscriber>>;
+  resetToken: string | null;
+}) {
+  const [ms, setMs] = useState(() => timeRef.current);
+
+  useEffect(() => {
+    setMs(timeRef.current);
+    const onTime: TimeSubscriber = (next) => setMs(next);
+    const set = subscribersRef.current;
+    set.add(onTime);
+    return () => {
+      set.delete(onTime);
+    };
+  }, [timeRef, subscribersRef, resetToken]);
+
+  return <span className="rounded bg-muted px-2.5 py-1 font-mono text-xs">{formatTime(ms, ",")}</span>;
+});
+
+const LiveSubtitleOverlay = memo(function LiveSubtitleOverlay({
+  cues,
+  timeRef,
+  subscribersRef,
+  resetToken,
+}: {
+  cues: Cue[];
+  timeRef: MutableRefObject<number>;
+  subscribersRef: MutableRefObject<Set<TimeSubscriber>>;
+  resetToken: string | null;
+}) {
+  const [activeCues, setActiveCues] = useState<Cue[]>(() =>
+    cues.filter((c) => timeRef.current >= c.start && timeRef.current <= c.end),
+  );
+  const sigRef = useRef("");
+
+  useEffect(() => {
+    const compute = (ms: number) => {
+      const next = cues.filter((c) => ms >= c.start && ms <= c.end);
+      const sig = next.map((c) => `${c.start}:${c.end}:${c.text}`).join("\u0001");
+      if (sig !== sigRef.current) {
+        sigRef.current = sig;
+        setActiveCues(next);
+      }
+    };
+
+    compute(timeRef.current);
+    const set = subscribersRef.current;
+    set.add(compute);
+    return () => {
+      set.delete(compute);
+    };
+  }, [cues, timeRef, subscribersRef, resetToken]);
+
+  if (activeCues.length === 0) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-4 bottom-14 flex flex-col items-center gap-1 text-center">
+      {activeCues.map((cue, i) => (
+        <div
+          key={`${cue.start}-${i}`}
+          className="max-w-[90%] rounded bg-black/75 px-3 py-1 text-base leading-snug font-medium text-white shadow md:text-lg"
+        >
+          {renderCueText(cue.text)}
+        </div>
+      ))}
+    </div>
+  );
+});
+
+const CueListCard = memo(function CueListCard({
+  shiftedCues,
+  activeCueIndex,
+  selectedIndex,
+  hasVideo,
+  onSelectCue,
+}: {
+  shiftedCues: Cue[];
+  activeCueIndex: number;
+  selectedIndex: number;
+  hasVideo: boolean;
+  onSelectCue: (idx: number, startMs: number) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Subtitles ({shiftedCues.length})</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="max-h-96 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+          {shiftedCues.slice(0, 1500).map((cue, idx) => {
+            const isActive = idx === activeCueIndex;
+            const isSelected = idx === selectedIndex;
+            return (
+              <button
+                key={`${idx}-${cue.start}`}
+                type="button"
+                onClick={() => onSelectCue(idx, cue.start)}
+                className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
+                  isActive ? "bg-primary/10" : isSelected ? "bg-muted/70" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-muted-foreground">
+                  <span>#{idx + 1}</span>
+                  <span className="font-mono">
+                    {formatTime(cue.start, ",")} → {formatTime(cue.end, ",")}
+                  </span>
+                </div>
+                <span className="line-clamp-2 text-sm text-foreground" dir="auto">
+                  {cue.text}
+                </span>
+              </button>
+            );
+          })}
+          {shiftedCues.length > 1500 ? (
+            <p className="px-3 py-2 text-xs text-muted-foreground">
+              Showing first 1,500 cues in preview list ({shiftedCues.length} total cues will be saved{hasVideo ? "" : ""}).
+            </p>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  );
+});
+
 function VideoSyncWorkspace({
   onNavigate,
+  isActive = true,
   handoff,
   onConsumeHandoff,
 }: {
   onNavigate: (to: DesktopRoute) => void;
+  isActive?: boolean;
   handoff?: SyncHandoff | null;
   onConsumeHandoff?: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoTimeMsRef = useRef(0);
+  const timeSubscribersRef = useRef<Set<TimeSubscriber>>(new Set());
 
   const [subName, setSubName] = useState<string | null>(null);
   const [subEncoding, setSubEncoding] = useState<string | null>(null);
@@ -156,13 +305,13 @@ function VideoSyncWorkspace({
   const [videoError, setVideoError] = useState<string | null>(null);
 
   const [playing, setPlaying] = useState(false);
-  const [videoTimeMs, setVideoTimeMs] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
 
   const [globalOffsetMs, setGlobalOffsetMs] = useState(0);
   const [offsetInput, setOffsetInput] = useState("0");
   const [sectionRules, setSectionRules] = useState<SectionRule[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
+  const [activeCueIndex, setActiveCueIndex] = useState<number>(-1);
   const [saving, setSaving] = useState(false);
 
   const shiftedCues = useMemo(() => {
@@ -180,15 +329,39 @@ function VideoSyncWorkspace({
     });
   }, [rawCues, globalOffsetMs, sectionRules]);
 
-  const activeCues = useMemo(
-    () => shiftedCues.filter((c) => videoTimeMs >= c.start && videoTimeMs <= c.end),
-    [shiftedCues, videoTimeMs],
-  );
+  const shiftedCuesRef = useRef<Cue[]>(shiftedCues);
+  shiftedCuesRef.current = shiftedCues;
+  const activeCueIndexRef = useRef<number>(activeCueIndex);
+  activeCueIndexRef.current = activeCueIndex;
 
-  const activeCueIndex = useMemo(
-    () => shiftedCues.findIndex((c) => videoTimeMs >= c.start && videoTimeMs <= c.end),
-    [shiftedCues, videoTimeMs],
-  );
+  const publishTimeMs = useCallback((ms: number) => {
+    videoTimeMsRef.current = ms;
+    for (const cb of timeSubscribersRef.current) {
+      cb(ms);
+    }
+    const nextActive = shiftedCuesRef.current.findIndex((c) => ms >= c.start && ms <= c.end);
+    if (nextActive !== activeCueIndexRef.current) {
+      activeCueIndexRef.current = nextActive;
+      setActiveCueIndex(nextActive);
+    }
+  }, []);
+
+  useEffect(() => {
+    const ms = videoTimeMsRef.current;
+    const nextActive = shiftedCues.findIndex((c) => ms >= c.start && ms <= c.end);
+    if (nextActive !== activeCueIndexRef.current) {
+      activeCueIndexRef.current = nextActive;
+      setActiveCueIndex(nextActive);
+    }
+  }, [shiftedCues]);
+
+  useEffect(() => {
+    if (isActive) return;
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause();
+    }
+  }, [isActive]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -197,11 +370,19 @@ function VideoSyncWorkspace({
   }, [playbackRate, videoSrc]);
 
   useEffect(() => {
+    if (isActive) return;
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause();
+    }
+  }, [isActive]);
+
+  useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
 
     let rafHandle: number | null = null;
-    const syncTime = () => setVideoTimeMs(Math.round(el.currentTime * 1000));
+    const syncTime = () => publishTimeMs(Math.round(el.currentTime * 1000));
 
     const vWithRvfc = el as HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number;
@@ -243,7 +424,7 @@ function VideoSyncWorkspace({
       el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onPause);
     };
-  }, [videoSrc]);
+  }, [videoSrc, publishTimeMs]);
 
   function loadSubtitleBytes(name: string, bytes: Uint8Array) {
     setSubError(null);
@@ -290,7 +471,7 @@ function VideoSyncWorkspace({
       const info = await invoke<VideoPreviewInfo>("prepare_video_preview", { path: selected });
       setVideoInfo(info);
       setVideoSrc(info.streamUrl || convertFileSrc(info.previewPath));
-      setVideoTimeMs(0);
+      publishTimeMs(0);
       setPlaying(false);
     } catch (cause) {
       setVideoError(cause instanceof Error ? cause.message : "Could not prepare video preview.");
@@ -332,13 +513,24 @@ function VideoSyncWorkspace({
     setOffsetInput(String(rounded));
   }
 
-  function seekToMs(ms: number) {
-    const el = videoRef.current;
-    if (!el) return;
-    const clamped = Math.max(0, ms);
-    el.currentTime = clamped / 1000;
-    setVideoTimeMs(clamped);
-  }
+  const seekToMs = useCallback(
+    (ms: number) => {
+      const el = videoRef.current;
+      if (!el) return;
+      const clamped = Math.max(0, ms);
+      el.currentTime = clamped / 1000;
+      publishTimeMs(clamped);
+    },
+    [publishTimeMs],
+  );
+
+  const handleSelectCue = useCallback(
+    (idx: number, startMs: number) => {
+      setSelectedIndex(idx);
+      if (videoSrc) seekToMs(startMs);
+    },
+    [videoSrc, seekToMs],
+  );
 
   function togglePlay() {
     const el = videoRef.current;
@@ -359,7 +551,7 @@ function VideoSyncWorkspace({
   function syncSelectedCue(scope: "all" | "onward") {
     const cue = shiftedCues[selectedIndex];
     if (!cue) return;
-    const delta = Math.round(videoTimeMs - cue.start);
+    const delta = Math.round(videoTimeMsRef.current - cue.start);
     if (delta === 0) return;
     if (scope === "all") {
       applyGlobalOffset(globalOffsetMs + delta);
@@ -450,9 +642,14 @@ function VideoSyncWorkspace({
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" pending={videoLoading} onClick={() => void pickVideoFile()}>
+              <Button
+                type="button"
+                variant="outline"
+                pending={videoLoading}
+                onClick={() => void pickVideoFile()}
+              >
                 <Film className="size-4" aria-hidden />
-                {videoLoading ? "Preparing MKV stream…" : videoName ? "Change video" : "Choose video"}
+                {videoLoading ? "Preparing video…" : videoName ? "Change video" : "Choose video"}
               </Button>
               {is4k ? <Badge variant="secondary">4K</Badge> : null}
               {videoInfo?.videoCodec ? <Badge variant="outline">{videoInfo.videoCodec.toUpperCase()}</Badge> : null}
@@ -498,42 +695,36 @@ function VideoSyncWorkspace({
             </button>
           )}
 
-          {activeCues.length > 0 ? (
-            <div className="pointer-events-none absolute inset-x-4 bottom-14 flex flex-col items-center gap-1 text-center">
-              {activeCues.map((cue, i) => (
-                <div
-                  key={`${cue.start}-${i}`}
-                  className="max-w-[90%] rounded bg-black/75 px-3 py-1 text-base leading-snug font-medium text-white shadow md:text-lg"
-                >
-                  {renderCueText(cue.text)}
-                </div>
-              ))}
-            </div>
-          ) : null}
+          <LiveSubtitleOverlay
+            cues={shiftedCues}
+            timeRef={videoTimeMsRef}
+            subscribersRef={timeSubscribersRef}
+            resetToken={videoSrc}
+          />
         </div>
 
         <CardContent className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMs - 5000)}>
+            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMsRef.current - 5000)}>
               -5s
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMs - 42)}>
+            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMsRef.current - 42)}>
               -1f
             </Button>
             <Button type="button" size="sm" disabled={!videoSrc} onClick={togglePlay}>
               {playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
               {playing ? "Pause" : "Play"}
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMs + 42)}>
+            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMsRef.current + 42)}>
               +1f
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMs + 5000)}>
+            <Button type="button" size="sm" variant="outline" disabled={!videoSrc} onClick={() => seekToMs(videoTimeMsRef.current + 5000)}>
               +5s
             </Button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-muted px-2.5 py-1 font-mono text-xs">{formatTime(videoTimeMs, ",")}</span>
+            <LiveTimeReadout timeRef={videoTimeMsRef} subscribersRef={timeSubscribersRef} resetToken={videoSrc} />
             <div className="flex items-center gap-1">
               {[0.5, 1, 1.5].map((rate) => (
                 <Button
@@ -683,42 +874,13 @@ function VideoSyncWorkspace({
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Subtitles ({shiftedCues.length})</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="max-h-96 divide-y divide-border overflow-y-auto rounded-lg border border-border">
-                {shiftedCues.slice(0, 1500).map((cue, idx) => {
-                  const isActive = idx === activeCueIndex;
-                  const isSelected = idx === selectedIndex;
-                  return (
-                    <button
-                      key={`${idx}-${cue.start}`}
-                      type="button"
-                      onClick={() => {
-                        setSelectedIndex(idx);
-                        if (videoSrc) seekToMs(cue.start);
-                      }}
-                      className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
-                        isActive ? "bg-primary/10" : isSelected ? "bg-muted/70" : ""
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                        <span>#{idx + 1}</span>
-                        <span className="font-mono">
-                          {formatTime(cue.start, ",")} → {formatTime(cue.end, ",")}
-                        </span>
-                      </div>
-                      <span className="line-clamp-2 text-sm text-foreground" dir="auto">
-                        {cue.text}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
+          <CueListCard
+            shiftedCues={shiftedCues}
+            activeCueIndex={activeCueIndex}
+            selectedIndex={selectedIndex}
+            hasVideo={Boolean(videoSrc)}
+            onSelectCue={handleSelectCue}
+          />
         </div>
       ) : (
         <Alert>
